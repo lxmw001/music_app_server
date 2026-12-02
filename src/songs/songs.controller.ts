@@ -45,8 +45,14 @@ export class SongsController {
     @Param('id') id: string,
     @Query('limit') limit?: number,
     @Query('search') search?: string,
+    @Query('genreFirst') genreFirst?: string,
   ): Promise<SearchSongDto[]> {
-    return this.songsService.generatePlaylist(id, limit ? parseInt(limit as any) : 30, search);
+    return this.songsService.generatePlaylist(
+      id,
+      limit ? parseInt(limit as any) : 30,
+      search,
+      genreFirst === 'true',
+    );
   }
 
   @Post(':id/refresh-metadata')

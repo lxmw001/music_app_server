@@ -1049,13 +1049,14 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
     return result;
   }
 
-  async generatePlaylist(songId: string, limit: number = 30, search?: string): Promise<SearchSongDto[]> {
+  async generatePlaylist(songId: string, limit: number = 30, search?: string, genreFirst: boolean = false): Promise<SearchSongDto[]> {
     const normalizedSearch = search?.trim()
       ? search.toLowerCase().trim().replace(/\s+/g, '_')
       : null;
+    const modeKey = genreFirst ? '_genre' : '';
     const cacheKey = normalizedSearch
-      ? `playlists_generated/v2_${songId}_${normalizedSearch}`
-      : `playlists_generated/v2_${songId}`;
+      ? `playlists_generated/v2${modeKey}_${songId}_${normalizedSearch}`
+      : `playlists_generated/v2${modeKey}_${songId}`;
 
     // Resolve seed song data: Firestore doc ID → youtubeId field → YouTube API title
     let seedSong: any = null;
@@ -1121,12 +1122,15 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
     const genre = seedSong.genres?.[0] || seedSong.genre || '';
     const artist = seedSong.artistName || '';
     const title = seedSong.title || '';
-    // Genre-first: searching "<artist> <genre> music" clustered suggestions
-    // around the seed artist. With a genre available, search genre-only
-    // ("vallenato best songs") so results span the genre's artists.
-    const searchQuery = genre
+    // Default (manual pick auto-playlist): artist-based — the "by artist
+    // best songs" playlist that always worked.
+    // genreFirst=true (post-playlist radio): genre-only search so the
+    // follow-up spans the genre's artists.
+    const searchQuery = genreFirst && genre
       ? `${genre} best songs`
-      : (artist ? `${artist} best songs` : `${title} similar songs`);
+      : (artist
+        ? (genre ? `${artist} ${genre} music` : `${artist} best songs`)
+        : `${title} similar songs`);
     const relatedVideos = await this.youtube.searchVideos(searchQuery, limit * 2);
     
     // Clean and classify with Gemini
