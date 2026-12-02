@@ -553,12 +553,14 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
           if (dedupedUnknown.length > 0) {
             this.logger.log(`Enriching ${dedupedUnknown.length} new songs with Last.fm (parallel)`);
             const metadataResults = await Promise.all(
-              dedupedUnknown.map(song => this.lastfm.searchTrack(song.title, song.artistName))
+              dedupedUnknown.map(song => this.lastfm.searchTrack(song.title, song.artistName).catch(() => null))
             );
 
             await Promise.all(
               dedupedUnknown.map(async (song, i) => {
                 if (!song.videoId) return;
+                // Per-song isolation: one bad result must not 500 the search.
+                try {
                 const original = results.find(r => r.videoId === song.videoId);
                 const classifiedSong = unknownClassifiedSongs.find(s => s.videoId === song.videoId);
                 const metadata = metadataResults[i];
@@ -571,7 +573,7 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                   youtubeId: song.videoId,
                   nameLower: song.title.toLowerCase(),
                   coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
-                  durationSeconds: original?.durationSeconds || 0,
+                  durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
                   genres: allGenres,
                   listeners: metadata?.listeners || 0,
                   tags: metadata?.rawTags || [],
@@ -585,6 +587,11 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                 if (metadata?.releaseDate) songData.releaseDate = metadata.releaseDate;
                 if (metadata?.mbid) songData.mbid = metadata.mbid;
 
+                // Reject undefined field values — Firestore throws INVALID_ARGUMENT
+                for (const [k, v] of Object.entries(songData)) {
+                  if (v === undefined) delete songData[k];
+                }
+
                 const docRef = await this.firestore.collection('songs').add(songData);
                 if (!seenDbIds.has(docRef.id)) {
                   seenDbIds.add(docRef.id);
@@ -596,6 +603,9 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                   for (const dupeId of dupeVideoIds) {
                     this.dedup.recordDuplicate(dupeId, docRef.id, song.videoId).catch(() => {});
                   }
+                }
+                } catch (err) {
+                  this.logger.warn(`Skipping bad search song "${song.title}" (${song.videoId}): ${err.message}`);
                 }
               })
             );
@@ -1187,37 +1197,47 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
         seenIds.add(doc.id);
         playlist.push(this.mapToSongResponse(doc.id, doc.data(), playlist.length + 1));
       } else if (existingSnapshot.empty) {
-        // Create new song
-        const classifiedSong = (classified.songs || []).find(s => s.videoId === song.videoId);
-        const metadata = await this.lastfm.searchTrack(song.title, song.artistName);
-        const geminiGenres = classifiedSong?.genres || [];
-        const lastfmGenres = metadata?.tags || [];
-        const allGenres = [...new Set([...geminiGenres, ...lastfmGenres])].slice(0, 5);
+        // Create new song — isolated per song: garbage data (stylized-Unicode
+        // mixes, bad metadata) must skip this song, not 500 the whole request.
+        try {
+          const classifiedSong = (classified.songs || []).find(s => s.videoId === song.videoId);
+          const metadata = await this.lastfm.searchTrack(song.title, song.artistName);
+          const geminiGenres = classifiedSong?.genres || [];
+          const lastfmGenres = metadata?.tags || [];
+          const allGenres = [...new Set([...geminiGenres, ...lastfmGenres])].slice(0, 5);
 
-        const songData: any = {
-          title: song.title,
-          videoTitle: original?.title || song.title,
-          artistName: song.artistName,
-          youtubeId: song.videoId,
-          nameLower: song.title.toLowerCase(),
-          coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
-          durationSeconds: original?.durationSeconds || 0,
-          genres: allGenres,
-          listeners: metadata?.listeners || 0,
-          tags: metadata?.rawTags || [],
-          searchTokens: this.generateSearchTokens(song.title + ' ' + song.artistName),
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
+          const songData: any = {
+            title: song.title,
+            videoTitle: original?.title || song.title,
+            artistName: song.artistName,
+            youtubeId: song.videoId,
+            nameLower: song.title.toLowerCase(),
+            coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
+            durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
+            genres: allGenres,
+            listeners: metadata?.listeners || 0,
+            tags: metadata?.rawTags || [],
+            searchTokens: this.generateSearchTokens(song.title + ' ' + song.artistName),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
 
-        // Only add optional fields if they exist
-        if (metadata?.album) songData.album = metadata.album;
-        if (metadata?.releaseDate) songData.releaseDate = metadata.releaseDate;
-        if (metadata?.mbid) songData.mbid = metadata.mbid;
+          // Only add optional fields if they exist
+          if (metadata?.album) songData.album = metadata.album;
+          if (metadata?.releaseDate) songData.releaseDate = metadata.releaseDate;
+          if (metadata?.mbid) songData.mbid = metadata.mbid;
 
-        const docRef = await this.firestore.collection('songs').add(songData);
-        seenIds.add(docRef.id);
-        playlist.push(this.mapToSongResponse(docRef.id, songData, playlist.length + 1));
+          // Reject undefined field values — Firestore throws INVALID_ARGUMENT
+          for (const [k, v] of Object.entries(songData)) {
+            if (v === undefined) delete songData[k];
+          }
+
+          const docRef = await this.firestore.collection('songs').add(songData);
+          seenIds.add(docRef.id);
+          playlist.push(this.mapToSongResponse(docRef.id, songData, playlist.length + 1));
+        } catch (err) {
+          this.logger.warn(`Skipping bad song "${song.title}" (${song.videoId}): ${err.message}`);
+        }
       }
     }
 
@@ -1356,7 +1376,12 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
   }
 
   private isMixOrVideo(title: string, durationSeconds: number = 0): boolean {
-    const t = title.toLowerCase();
+    // NFKD normalization maps Mathematical Alphanumeric Unicode (𝙥𝙡𝙖𝙮𝙡𝙞𝙨𝙩)
+    // to plain ASCII — stylized titles were slipping past the regex as "songs".
+    const t = title
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
     const mixKeywords = /\b(mix|playlist|compilation|megamix|nonstop|non-stop|mashup|medley|vol\.|best of|greatest hits|top \d|hits)\b/;
     const videoKeywords = /\b(interview|behind the scenes|making of|live|concert|tour|reaction|review|acoustic|unplugged|documentary|trailer)\b/;
     return mixKeywords.test(t) || videoKeywords.test(t) || durationSeconds > 20 * 60;
