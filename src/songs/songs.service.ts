@@ -1054,9 +1054,11 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
       ? search.toLowerCase().trim().replace(/\s+/g, '_')
       : null;
     const modeKey = genreFirst ? '_genre' : '';
+    // v3: v2 caches from the unconditional genre-first deploy are poisoned —
+    // the default (artist) mode was serving cached genre-diverse results.
     const cacheKey = normalizedSearch
-      ? `playlists_generated/v2${modeKey}_${songId}_${normalizedSearch}`
-      : `playlists_generated/v2${modeKey}_${songId}`;
+      ? `playlists_generated/v3${modeKey}_${songId}_${normalizedSearch}`
+      : `playlists_generated/v3${modeKey}_${songId}`;
 
     // Resolve seed song data: Firestore doc ID → youtubeId field → YouTube API title
     let seedSong: any = null;
