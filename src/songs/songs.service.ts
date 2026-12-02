@@ -1044,8 +1044,8 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
       ? search.toLowerCase().trim().replace(/\s+/g, '_')
       : null;
     const cacheKey = normalizedSearch
-      ? `playlists_generated/${songId}_${normalizedSearch}`
-      : `playlists_generated/${songId}`;
+      ? `playlists_generated/v2_${songId}_${normalizedSearch}`
+      : `playlists_generated/v2_${songId}`;
 
     // Resolve seed song data: Firestore doc ID → youtubeId field → YouTube API title
     let seedSong: any = null;
@@ -1111,9 +1111,12 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
     const genre = seedSong.genres?.[0] || seedSong.genre || '';
     const artist = seedSong.artistName || '';
     const title = seedSong.title || '';
-    const searchQuery = artist
-      ? (genre ? `${artist} ${genre} music` : `${artist} best songs`)
-      : `${title} similar songs`;
+    // Genre-first: searching "<artist> <genre> music" clustered suggestions
+    // around the seed artist. With a genre available, search genre-only
+    // ("vallenato best songs") so results span the genre's artists.
+    const searchQuery = genre
+      ? `${genre} best songs`
+      : (artist ? `${artist} best songs` : `${title} similar songs`);
     const relatedVideos = await this.youtube.searchVideos(searchQuery, limit * 2);
     
     // Clean and classify with Gemini
