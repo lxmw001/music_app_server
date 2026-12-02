@@ -182,7 +182,7 @@ describe("generatePlaylist — bug condition (Property 1)", () => {
     await (service as any).generatePlaylist("song1", 30, "sad reggaeton songs");
 
     expect(mockFirestore.doc).toHaveBeenCalledWith(
-      "playlists_generated/v2_song1_sad_reggaeton_songs"
+      "playlists_generated/v3_song1_sad_reggaeton_songs"
     );
   });
 
@@ -266,7 +266,7 @@ describe("generatePlaylist — preservation (Property 2)", () => {
   it("no search: cache key is playlists_generated/{songId}", async () => {
     await (service as any).generatePlaylist("song1", 30);
 
-    expect(mockFirestore.doc).toHaveBeenCalledWith("playlists_generated/v2_song1");
+    expect(mockFirestore.doc).toHaveBeenCalledWith("playlists_generated/v3_song1");
   });
 
   it("empty search: cache key is playlists_generated/{songId}", async () => {
@@ -280,7 +280,7 @@ describe("generatePlaylist — preservation (Property 2)", () => {
 
     await (service as any).generatePlaylist("song1", 30, "");
 
-    expect(mockFirestore.doc).toHaveBeenCalledWith("playlists_generated/v2_song1");
+    expect(mockFirestore.doc).toHaveBeenCalledWith("playlists_generated/v3_song1");
   });
 
   it("whitespace-only search: cache key is playlists_generated/{songId}", async () => {
@@ -294,7 +294,7 @@ describe("generatePlaylist — preservation (Property 2)", () => {
 
     await (service as any).generatePlaylist("song1", 30, "   ");
 
-    expect(mockFirestore.doc).toHaveBeenCalledWith("playlists_generated/v2_song1");
+    expect(mockFirestore.doc).toHaveBeenCalledWith("playlists_generated/v3_song1");
   });
 
   it("no search: Gemini prompt has no search context prefix", async () => {
