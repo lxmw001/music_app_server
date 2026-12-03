@@ -1049,8 +1049,61 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
     return result;
   }
 
-  async generatePlaylist(songId: string, limit: number = 30, search?: string, genreFirst: boolean = false): Promise<SearchSongDto[]> {
-    const normalizedSearch = search?.trim()
+  /**
+   * YouTube "Up Next" suggestions for a video (InnerTube next endpoint).
+   * Fast — no Gemini, no Last.fm, no Firestore writes. Used by the client's
+   * post-playlist radio: send the last song, get related songs.
+   */
+  async getRelatedSongs(videoId: string, limit: number = 25): Promise<SearchSongDto[]> {
+    const related = await this.youtube.getRelatedForVideo(videoId, limit * 2);
+    const out: SearchSongDto[] = [];
+    let rank = 1;
+
+    for (const r of related) {
+      if (out.length >= limit) break;
+
+      // Skip mixes, past livestreams ("Streamed …" → duration 0), short clips
+      const duration = r.durationSeconds || 0;
+      if (this.isMixOrVideo(r.title, duration)) continue;
+      if (duration < 60) continue;
+
+      // Title cleanup: drop parenthetical noise; "A - B" → artist / song
+      let title = r.title
+        .replace(/\((?:official\s*)?(?:video|audio|lyrics?|letra|videoclip|hd|4k)[^)]*\)/gi, '')
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/\s*[\|｜].*$/, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      let artist = r.channelTitle || '';
+
+      if (title.includes(' - ')) {
+        const parts = title.split(' - ');
+        const candidateArtist = parts[0].trim();
+        const candidateSong = parts.slice(1).join(' - ').trim();
+        if (candidateArtist.length >= 2 && candidateSong.length >= 2) {
+          artist = candidateArtist;
+          title = candidateSong;
+        }
+      }
+
+      out.push({
+        id: r.videoId,
+        title,
+        artistName: artist,
+        youtubeId: r.videoId,
+        thumbnailUrl: r.thumbnailUrl || '',
+        duration,
+        rank: rank++,
+        genres: [],
+        tags: [],
+      });
+    }
+
+    this.logger.log(`Related for ${videoId}: ${out.length} songs (from ${related.length} results)`);
+    return out;
+  }
+
+  async generatePlaylist(songId: string, limit: number = 30, search?: string, genreFirst: boolean = false): Promise<SearchSongDto[]> {    const normalizedSearch = search?.trim()
       ? search.toLowerCase().trim().replace(/\s+/g, '_')
       : null;
     const modeKey = genreFirst ? '_genre' : '';

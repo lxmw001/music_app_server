@@ -40,6 +40,11 @@ export class SongsController {
     return this.songsService.findById(id);
   }
 
+  @Get(':videoId/related')
+  getRelated(@Param('videoId') videoId: string): Promise<SearchSongDto[]> {
+    return this.songsService.getRelatedSongs(videoId);
+  }
+
   @Get(':id/generate-playlist')
   generatePlaylist(
     @Param('id') id: string,

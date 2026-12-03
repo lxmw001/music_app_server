@@ -223,11 +223,80 @@ export class YouTubeService {
       const result: Record<string, string> = {};
       for (const item of response.data.items ?? []) {
         result[item.id] = item.snippet.title;
-      }
-      return result;
+      }      return result;
     } catch (error) {
       this.logger.warn(`getVideoTitles failed: ${(error as Error).message}`);
       return {};
+    }
+  }
+
+  /**
+   * YouTube "Up Next" suggestions for a video, via the InnerTube next
+   * endpoint (the same API the watch page uses). No Data API quota.
+   */
+  async getRelatedForVideo(videoId: string, maxResults: number = 25): Promise<YouTubeSearchResult[]> {
+    try {
+      const response = await axios.post(
+        'https://www.youtube.com/youtubei/v1/next',
+        {
+          context: {
+            client: { clientName: 'WEB', clientVersion: '2.20240726.00.00' },
+          },
+          videoId,
+        },
+        { headers: { 'Content-Type': 'application/json' }, timeout: 15000 },
+      );
+
+      const results: any[] =
+        response.data?.contents?.twoColumnWatchNextResults
+          ?.secondaryResults?.secondaryResults?.results || [];
+
+      const out: YouTubeSearchResult[] = [];
+      for (const r of results) {
+        const lv = r.lockupViewModel;
+        if (!lv?.contentId) continue;
+
+        const md = lv.metadata?.lockupMetadataViewModel || {};
+        const title: string = md.title?.content || '';
+        if (!title) continue;
+
+        const rows: any[] =
+          md.metadata?.contentMetadataViewModel?.metadataRows || [];
+        const channel: string =
+          rows[0]?.metadataParts?.[0]?.text?.content || '';
+
+        // Duration from the thumbnail overlay badge ("3:21")
+        let durationSeconds = 0;
+        const overlays: any[] = lv.contentImage?.thumbnailViewModel?.overlays || [];
+        for (const o of overlays) {
+          for (const b of o.thumbnailBottomOverlayViewModel?.badges || []) {
+            const t: string = b.thumbnailBadgeViewModel?.text || '';
+            if (/^\d{1,2}(:\d{2}){1,2}$/.test(t)) {
+              const p = t.split(':').map(Number);
+              durationSeconds =
+                p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2]
+                : p.length === 2 ? p[0] * 60 + p[1]
+                : p[0];
+            }
+          }
+        }
+
+        out.push({
+          videoId: lv.contentId,
+          title,
+          channelTitle: channel,
+          thumbnailUrl: `https://i.ytimg.com/vi/${lv.contentId}/hqdefault.jpg`,
+          durationSeconds,
+          playable: true,
+        });
+        if (out.length >= maxResults) break;
+      }
+
+      this.logger.log(`InnerTube related for ${videoId}: ${out.length} videos`);
+      return out;
+    } catch (error) {
+      this.logger.warn(`getRelatedForVideo failed for ${videoId}: ${(error as Error).message}`);
+      return [];
     }
   }
 }
