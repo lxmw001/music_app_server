@@ -1521,9 +1521,11 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
       .normalize('NFKD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase();
-    const mixKeywords = /\b(mix|playlist|compilation|megamix|nonstop|non-stop|mashup|medley|vol\.|best of|greatest hits|top \d|hits)\b/;
+    const mixKeywords = /\b(mix\w*|remix|playlist|compilation|megamix|nonstop|non-stop|mashup|medley|popurr[ií]?|exitos|en vivo|en directo|vol\.|best of|greatest hits|top \d|hits|album completo)\b/;
     const videoKeywords = /\b(interview|behind the scenes|making of|live|concert|tour|reaction|review|acoustic|unplugged|documentary|trailer)\b/;
-    return mixKeywords.test(t) || videoKeywords.test(t) || durationSeconds > 20 * 60;
+    // Medley heuristic: a "title" made of 3+ comma-separated song names
+    const isMedley = title.split(',').length >= 3;
+    return mixKeywords.test(t) || videoKeywords.test(t) || isMedley || durationSeconds > 20 * 60;
   }
 
   private resolveStreamUrl(data: SongDocument): { streamUrl: string | null; streamUrlExpiresAt: string | null } {
