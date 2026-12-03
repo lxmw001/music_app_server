@@ -1051,89 +1051,90 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
 
   /**
    * YouTube "Up Next" suggestions for a video (InnerTube next endpoint),
-   * run through the full pipeline: Gemini classification, Last.fm
-   * enrichment, Firestore persistence. Songs get genres (so the next
-   * radio round can pivot on them), real doc ids, and library integration.
+   * classified by Gemini exactly like search results (songs vs mixes vs
+   * videos vs artists), then enriched (Last.fm) and persisted (Firestore).
    */
   async getRelatedSongs(videoId: string, limit: number = 25): Promise<SearchSongDto[]> {
-    const related = await this.youtube.getRelatedForVideo(videoId, limit * 2);
+    const related = await this.youtube.getRelatedForVideo(videoId, 60);
     this.logger.log(`Related for ${videoId}: ${related.length} raw results`);
 
-    // Filter + clean titles; split "A - B" into artist/song
-    const candidates: Array<{ videoId: string; title: string; artistName: string; thumbnailUrl: string; durationSeconds: number }> = [];
-    for (const r of related) {
-      const duration = r.durationSeconds || 0;
-      if (this.isMixOrVideo(r.title, duration)) continue;
-      if (duration < 60) continue;
-
-      let title = r.title
-        .replace(/\((?:official\s*)?(?:video|audio|lyrics?|letra|videoclip|hd|4k)[^)]*\)/gi, '')
-        .replace(/\[[^\]]*\]/g, '')
-        .replace(/\s*[\|｜].*$/, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
-      let artist = r.channelTitle || '';
-
-      if (title.includes(' - ')) {
-        const parts = title.split(' - ');
-        const candidateArtist = parts[0].trim();
-        const candidateSong = parts.slice(1).join(' - ').trim();
-        if (candidateArtist.length >= 2 && candidateSong.length >= 2) {
-          artist = candidateArtist;
-          title = candidateSong;
+    // Many InnerTube entries lack the duration badge — batch-fetch those
+    // via the Data API (1 quota unit per 50 ids).
+    const missingDurations = related.filter(r => !r.durationSeconds).map(r => r.videoId);
+    if (missingDurations.length > 0) {
+      const durations = await this.youtube.getVideoDurations(missingDurations);
+      for (const r of related) {
+        if (!r.durationSeconds && durations[r.videoId]) {
+          r.durationSeconds = durations[r.videoId];
         }
       }
-
-      candidates.push({
-        videoId: r.videoId,
-        title,
-        artistName: artist,
-        thumbnailUrl: r.thumbnailUrl || '',
-        durationSeconds: duration,
-      });
-      if (candidates.length >= limit) break;
+      this.logger.log(`Filled durations for ${missingDurations.length} videos`);
     }
 
+    // Duration sanity: real songs, not clips or mega-mixes
+    const candidates = related.filter(r => {
+      const d = r.durationSeconds || 0;
+      return d >= 60 && d <= 20 * 60;
+    });
     if (candidates.length === 0) return [];
 
-    // Gemini classification — genres for every song (needed so the next
-    // radio round can pivot on the last song's genre)
-    let classified: { songs: any[] };
+    // Gemini classification — same quality bar as the search path: only
+    // its 'songs' output makes the playlist, with clean titles and artists.
+    let classified: { songs: any[]; mixes?: any[]; videos?: any[]; artists?: any[] };
     const prompt = `Classify these YouTube music results. EVERY song MUST have genres — guess from the title, artist, and channel name.
 
 Rules:
 - Songs: Single music tracks. Clean title (remove: Official Video, Lyrics, Audio, VEVO). Extract artist name. **Every song must have at least 2 genres** (e.g., pop, reggaeton, rock, latin, hip-hop, electronic, salsa, bachata, vallenato, merengue, trap, R&B, indie, k-pop, classical, jazz, blues, country, folk, metal, punk, soul, funk, disco, reggae, ska, gospel, house, techno, dubstep, dancehall, afrobeat, corridos, norteño, banda, cumbia, sertanejo, pagode, samba, bossa nova, tango, flamenco).
-- Skip anything that is a mix, compilation, playlist, DJ set, or non-music video.
+- Mixes: Playlists, compilations, DJ sets, "Best of" collections, "Top Hits" collections, medleys, popurrís.
+- Videos: Interviews, behind-the-scenes, live performances (not music videos).
+- Artists: Artist channels or profiles.
 
-Return JSON only:
-{ "songs": [{"title":"Clean Title","artistName":"Artist","videoId":"abc","genres":["genre1","genre2"]}] }
+Return JSON only — genres is REQUIRED for every song:
+{
+  "songs": [{"title":"Clean Title","artistName":"Artist","videoId":"abc","genres":["genre1","genre2"]}],
+  "mixes": [{"title":"Mix Title","videoId":"xyz"}],
+  "videos": [{"title":"Video Title","videoId":"def"}],
+  "artists": [{"name":"Artist Name"}]
+}
 
-Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.title, channel: c.artistName, duration: c.durationSeconds })))}`;
+Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.title, channel: c.channelTitle, duration: c.durationSeconds })))}`;
 
     try {
       const text = await this.gemini.generate(prompt);
       classified = JSON.parse(this.extractJson(text));
+      this.logger.log(
+        `Related classification: ${candidates.length} candidates → ` +
+        `${(classified.songs || []).length} songs, ${(classified.mixes || []).length} mixes, ${(classified.videos || []).length} videos`
+      );
     } catch (err) {
       this.logger.warn(`Gemini classification failed for related songs: ${err.message}`);
-      classified = { songs: candidates.map(c => ({ ...c, genres: [] })) };
+      return [];
     }
+
+    const geminiSongs = (classified.songs || []).slice(0, limit * 2);
+    if (geminiSongs.length === 0) return [];
+
+    // Parallel Last.fm enrichment (per-item failures → null)
+    const metadataResults = await Promise.all(
+      geminiSongs.map(s => this.lastfm.searchTrack(s.title, s.artistName).catch(() => null))
+    );
 
     const out: SearchSongDto[] = [];
     let rank = 1;
 
-    // Parallel Last.fm enrichment (per-item failures → null)
-    const metadataResults = await Promise.all(
-      candidates.map(c => this.lastfm.searchTrack(c.title, c.artistName).catch(() => null))
-    );
-
-    for (const c of candidates) {
+    for (const song of geminiSongs) {
       if (out.length >= limit) break;
-      if (c.videoId === videoId) continue; // never suggest the seed itself
+      if (!song.videoId || song.videoId === videoId) continue; // never suggest the seed
 
       try {
+        const original = candidates.find(c => c.videoId === song.videoId);
+        const idx = geminiSongs.indexOf(song);
+        const metadata = metadataResults[idx];
+        const allGenres = [...new Set([...(song.genres || []), ...(metadata?.tags || [])])].slice(0, 5);
+
         // Existing song? Use its enriched doc.
         const existingSnapshot = await this.firestore.collection('songs')
-          .where('youtubeId', '==', c.videoId)
+          .where('youtubeId', '==', song.videoId)
           .limit(1)
           .get();
 
@@ -1143,24 +1144,18 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
           continue;
         }
 
-        // New song: Last.fm enrichment + Gemini genres, persisted.
-        const idx = candidates.indexOf(c);
-        const metadata = metadataResults[idx];
-        const classifiedSong = (classified.songs || []).find(s => s.videoId === c.videoId);
-        const allGenres = [...new Set([...(classifiedSong?.genres || []), ...(metadata?.tags || [])])].slice(0, 5);
-
         const songData: any = {
-          title: c.title,
-          videoTitle: c.title,
-          artistName: c.artistName,
-          youtubeId: c.videoId,
-          nameLower: c.title.toLowerCase(),
-          coverImageUrl: metadata?.albumArt || c.thumbnailUrl || '',
-          durationSeconds: c.durationSeconds,
+          title: song.title,
+          videoTitle: original?.title || song.title,
+          artistName: song.artistName || original?.channelTitle || '',
+          youtubeId: song.videoId,
+          nameLower: song.title.toLowerCase(),
+          coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
+          durationSeconds: original?.durationSeconds || 0,
           genres: allGenres,
           listeners: metadata?.listeners || 0,
           tags: metadata?.rawTags || [],
-          searchTokens: this.generateSearchTokens(c.title + ' ' + c.artistName),
+          searchTokens: this.generateSearchTokens(song.title + ' ' + (song.artistName || '')),
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -1175,12 +1170,12 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
         out.push(this.mapToSongResponse(docRef.id, songData, rank++));
       } catch (err) {
         // Per-song isolation — skip, never 500
-        this.logger.warn(`Skipping bad related song "${c.title}" (${c.videoId}): ${err.message}`);
+        this.logger.warn(`Skipping bad related song "${song.title}" (${song.videoId}): ${err.message}`);
       }
     }
 
     this.logger.log(`Related for ${videoId}: ${out.length} enriched songs`);
-    return out;
+    return this.deduplicateByTitleArtist(out);
   }
 
   async generatePlaylist(songId: string, limit: number = 30, search?: string, genreFirst: boolean = false): Promise<SearchSongDto[]> {    const normalizedSearch = search?.trim()

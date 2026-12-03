@@ -230,35 +230,79 @@ export class YouTubeService {
     }
   }
 
+  /** Batch video durations (ISO 8601 PT3M21S → seconds) via the Data API. */
+  async getVideoDurations(videoIds: string[]): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    if (videoIds.length === 0 || this.apiKeys.length === 0) return out;
+    try {
+      const apiKey = this.getCurrentApiKey();
+      const chunks: string[][] = [];
+      for (let i = 0; i < videoIds.length; i += 50) {
+        chunks.push(videoIds.slice(i, i + 50));
+      }
+      for (const chunk of chunks) {
+        const response = await axios.get(YOUTUBE_VIDEOS_URL, {
+          params: { key: apiKey, id: chunk.join(','), part: 'contentDetails' },
+        });
+        for (const item of response.data.items ?? []) {
+          const iso: string = item.contentDetails?.duration || '';
+          const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(iso);
+          if (m) {
+            out[item.id] = (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0);
+          }
+        }
+      }
+    } catch (error) {
+      this.logger.warn(`getVideoDurations failed: ${(error as Error).message}`);
+    }
+    return out;
+  }
+
   /**
    * YouTube "Up Next" suggestions for a video, via the InnerTube next
    * endpoint (the same API the watch page uses). No Data API quota.
+   * Follows continuation pages so we get enough raw candidates — the
+   * classification step below drops many, so we over-fetch.
    */
-  async getRelatedForVideo(videoId: string, maxResults: number = 25): Promise<YouTubeSearchResult[]> {
+  async getRelatedForVideo(videoId: string, maxResults: number = 60): Promise<YouTubeSearchResult[]> {
     try {
-      const response = await axios.post(
-        'https://www.youtube.com/youtubei/v1/next',
-        {
-          context: {
-            client: { clientName: 'WEB', clientVersion: '2.20240726.00.00' },
-          },
-          videoId,
-        },
-        { headers: { 'Content-Type': 'application/json' }, timeout: 15000 },
-      );
+      const parsePage = (data: any): { items: any[]; token?: string } => {
+        const results: any[] =
+          data?.contents?.twoColumnWatchNextResults
+            ?.secondaryResults?.secondaryResults?.results || [];
+        let token: string | undefined;
+        for (const r of results) {
+          const t = r?.continuationItemRenderer?.continuationEndpoint
+            ?.continuationCommand?.token;
+          if (t) { token = t; break; }
+        }
+        return { items: results, token };
+      };
 
-      const results: any[] =
-        response.data?.contents?.twoColumnWatchNextResults
-          ?.secondaryResults?.secondaryResults?.results || [];
+      const parseCont = (data: any): { items: any[]; token?: string } => {
+        const endpoints: any[] = data?.onResponseReceivedEndpoints || [];
+        let items: any[] = [];
+        let token: string | undefined;
+        for (const e of endpoints) {
+          const action = e.appendContinuationItemsAction;
+          if (action?.continuationItems) {
+            items = action.continuationItems;
+            for (const r of items) {
+              const t = r?.continuationItemRenderer?.continuationEndpoint
+                ?.continuationCommand?.token;
+              if (t) { token = t; break; }
+            }
+            break;
+          }
+        }
+        return { items, token };
+      };
 
-      const out: YouTubeSearchResult[] = [];
-      for (const r of results) {
-        const lv = r.lockupViewModel;
-        if (!lv?.contentId) continue;
-
+      const lockupToResult = (lv: any): YouTubeSearchResult | null => {
+        if (!lv?.contentId) return null;
         const md = lv.metadata?.lockupMetadataViewModel || {};
         const title: string = md.title?.content || '';
-        if (!title) continue;
+        if (!title) return null;
 
         const rows: any[] =
           md.metadata?.contentMetadataViewModel?.metadataRows || [];
@@ -281,19 +325,53 @@ export class YouTubeService {
           }
         }
 
-        out.push({
+        return {
           videoId: lv.contentId,
           title,
           channelTitle: channel,
           thumbnailUrl: `https://i.ytimg.com/vi/${lv.contentId}/hqdefault.jpg`,
           durationSeconds,
           playable: true,
+        };
+      };
+
+      const body = (extra: Record<string, unknown>) => ({
+        context: { client: { clientName: 'WEB', clientVersion: '2.20240726.00.00' } },
+        ...extra,
+      });
+      const post = (payload: Record<string, unknown>) =>
+        axios.post('https://www.youtube.com/youtubei/v1/next', payload, {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 15000,
         });
-        if (out.length >= maxResults) break;
+
+      const out: YouTubeSearchResult[] = [];
+      const seen = new Set<string>([videoId]);
+
+      const addPage = (items: any[]) => {
+        for (const r of items) {
+          const res = lockupToResult(r.lockupViewModel);
+          if (!res || seen.has(res.videoId)) continue;
+          seen.add(res.videoId);
+          out.push(res);
+        }
+      };
+
+      const page1 = await post(body({ videoId }));
+      const { items, token } = parsePage(page1.data);
+      addPage(items);
+
+      // Follow up to 2 continuation pages for more candidates
+      let contToken = token;
+      for (let i = 0; i < 2 && contToken && out.length < maxResults; i++) {
+        const cont = await post(body({ continuation: contToken }));
+        const c = parseCont(cont.data);
+        addPage(c.items);
+        contToken = c.token;
       }
 
       this.logger.log(`InnerTube related for ${videoId}: ${out.length} videos`);
-      return out;
+      return out.slice(0, maxResults);
     } catch (error) {
       this.logger.warn(`getRelatedForVideo failed for ${videoId}: ${(error as Error).message}`);
       return [];
