@@ -1080,18 +1080,20 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
 
     // Gemini classification — same quality bar as the search path: only
     // its 'songs' output makes the playlist, with clean titles and artists.
+    // popular:false songs (covers, karaoke, obscure tracks) are excluded.
     let classified: { songs: any[]; mixes?: any[]; videos?: any[]; artists?: any[] };
-    const prompt = `Classify these YouTube music results. EVERY song MUST have genres — guess from the title, artist, and channel name.
+    const prompt = `Classify these YouTube music results. EVERY song MUST have genres and a popularity assessment.
 
 Rules:
 - Songs: Single music tracks. Clean title (remove: Official Video, Lyrics, Audio, VEVO). Extract artist name. **Every song must have at least 2 genres** (e.g., pop, reggaeton, rock, latin, hip-hop, electronic, salsa, bachata, vallenato, merengue, trap, R&B, indie, k-pop, classical, jazz, blues, country, folk, metal, punk, soul, funk, disco, reggae, ska, gospel, house, techno, dubstep, dancehall, afrobeat, corridos, norteño, banda, cumbia, sertanejo, pagode, samba, bossa nova, tango, flamenco).
+- popular: true if the song is well-known in its genre or region. Set false for: covers by unknown artists, karaoke/instrumental versions, deep cuts with low recognition, obscure regional acts with minimal following. When in doubt, prefer false.
 - Mixes: Playlists, compilations, DJ sets, "Best of" collections, "Top Hits" collections, medleys, popurrís.
 - Videos: Interviews, behind-the-scenes, live performances (not music videos).
 - Artists: Artist channels or profiles.
 
-Return JSON only — genres is REQUIRED for every song:
+Return JSON only — genres and popular are REQUIRED for every song:
 {
-  "songs": [{"title":"Clean Title","artistName":"Artist","videoId":"abc","genres":["genre1","genre2"]}],
+  "songs": [{"title":"Clean Title","artistName":"Artist","videoId":"abc","genres":["genre1","genre2"],"popular":true}],
   "mixes": [{"title":"Mix Title","videoId":"xyz"}],
   "videos": [{"title":"Video Title","videoId":"def"}],
   "artists": [{"name":"Artist Name"}]
@@ -1102,10 +1104,13 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
     try {
       const text = await this.gemini.generate(prompt);
       classified = JSON.parse(this.extractJson(text));
+      const popularSongs = (classified.songs || []).filter(s => s.popular !== false);
       this.logger.log(
         `Related classification: ${candidates.length} candidates → ` +
-        `${(classified.songs || []).length} songs, ${(classified.mixes || []).length} mixes, ${(classified.videos || []).length} videos`
+        `${(classified.songs || []).length} songs (${popularSongs.length} popular), ` +
+        `${(classified.mixes || []).length} mixes, ${(classified.videos || []).length} videos`
       );
+      classified.songs = popularSongs;
     } catch (err) {
       this.logger.warn(`Gemini classification failed for related songs: ${err.message}`);
       return [];
@@ -1270,13 +1275,14 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
     const prompt = `${searchContext}Classify YouTube results into: songs, mixes, videos, artists.
 Rules:
 - Songs: Single tracks. Clean title (remove: Official Video, Lyrics, Audio, VEVO). Extract artist. Assign 1-3 music genres.
+- popular: true if the song is well-known in its genre or region. Set false for: covers by unknown artists, karaoke/instrumental versions, deep cuts with low recognition, obscure regional acts with minimal following. When in doubt, prefer false.
 - Mixes: Playlists, compilations, DJ sets
 - Videos: Interviews, behind-scenes, live performances
 - Remove duplicates
 
 Return JSON:
 {
-  "songs": [{"title":"Song","artistName":"Artist","videoId":"abc","genres":["genre1"]}],
+  "songs": [{"title":"Song","artistName":"Artist","videoId":"abc","genres":["genre1"],"popular":true}],
   "mixes": [{"title":"Mix","videoId":"xyz"}],
   "videos": [{"title":"Video","videoId":"def"}],
   "artists": [{"name":"Artist"}]
@@ -1288,6 +1294,9 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
     try {
       const text = await this.gemini.generate(prompt);
       classified = JSON.parse(this.extractJson(text));
+      const before = (classified.songs || []).length;
+      classified.songs = (classified.songs || []).filter(s => s.popular !== false);
+      this.logger.log(`Playlist classification: ${before} songs → ${classified.songs.length} popular`);
     } catch (err) {
       this.logger.warn(`Gemini classification failed for playlist, using heuristic fallback: ${err.message}`);
       classified = { songs: relatedVideos.filter(r => !this.isMixOrVideo(r.title, r.durationSeconds)).map(r => ({
