@@ -16,6 +16,8 @@ import { SearchYouTubeResponseDto, SearchSongDto } from './dto/search-youtube-re
 interface SongDocument {
   title: string;
   artistName: string;
+  originalName?: string;
+  videoTitle?: string;
   durationSeconds: number;
   coverImageUrl: string | null;
   youtubeId: string | null;
@@ -115,6 +117,7 @@ export class SongsService implements OnModuleInit {
       id: doc.id,
       title: data.title,
       artistName: data.artistName,
+      originalName: data.originalName || data.videoTitle || data.title,
       artistId: data.artistId,
       albumId: data.albumId,
       album: data.album,
@@ -151,6 +154,7 @@ export class SongsService implements OnModuleInit {
         id: doc.id,
         title: data.title,
         artistName: data.artistName,
+        originalName: data.originalName || data.videoTitle || data.title,
         artistId: data.artistId,
         albumId: data.albumId,
         album: data.album,
@@ -567,17 +571,18 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                 const allGenres = [...new Set([...(classifiedSong?.genres || []), ...(metadata?.tags || [])])].slice(0, 5);
 
                 const songData: any = {
-                  title: song.title,
+                  title: '',
                   videoTitle: original?.title || song.title,
-                  artistName: song.artistName,
+                  originalName: original?.title || song.title,
+                  artistName: '',
                   youtubeId: song.videoId,
-                  nameLower: song.title.toLowerCase(),
+                  nameLower: (original?.title || song.title).toLowerCase(),
                   coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
                   durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
                   genres: allGenres,
                   listeners: metadata?.listeners || 0,
                   tags: metadata?.rawTags || [],
-                  searchTokens: this.generateSearchTokens(song.title + ' ' + song.artistName),
+                  searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + (song.artistName || '')),
                   createdAt: new Date(),
                   updatedAt: new Date(),
                 };
@@ -970,17 +975,18 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
             const allGenres = [...new Set([...(song.genres || []), ...(metadata?.tags || [])])].slice(0, 5);
 
             const songData: any = {
-              title: song.title,
+              title: '',
               videoTitle: original?.title || song.title,
-              artistName: song.artistName,
+              originalName: original?.title || song.title,
+              artistName: '',
               youtubeId: song.videoId,
-              nameLower: song.title.toLowerCase(),
+              nameLower: (original?.title || song.title).toLowerCase(),
               coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
               durationSeconds: original?.durationSeconds || 0,
               genres: allGenres,
               listeners: metadata?.listeners || 0,
               tags: metadata?.rawTags || [],
-              searchTokens: this.generateSearchTokens(song.title + ' ' + song.artistName),
+              searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + (song.artistName || '')),
               createdAt: new Date(),
               updatedAt: new Date(),
             };
@@ -1150,17 +1156,18 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
         }
 
         const songData: any = {
-          title: song.title,
+          title: '',
           videoTitle: original?.title || song.title,
+          originalName: original?.title || song.title,
           artistName: song.artistName || original?.channelTitle || '',
           youtubeId: song.videoId,
-          nameLower: song.title.toLowerCase(),
+          nameLower: (original?.title || song.title).toLowerCase(),
           coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
           durationSeconds: original?.durationSeconds || 0,
           genres: allGenres,
           listeners: metadata?.listeners || 0,
           tags: metadata?.rawTags || [],
-          searchTokens: this.generateSearchTokens(song.title + ' ' + (song.artistName || '')),
+          searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + (song.artistName || '')),
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -1350,17 +1357,18 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
           const allGenres = [...new Set([...geminiGenres, ...lastfmGenres])].slice(0, 5);
 
           const songData: any = {
-            title: song.title,
+            title: '',
             videoTitle: original?.title || song.title,
+            originalName: original?.title || song.title,
             artistName: song.artistName,
             youtubeId: song.videoId,
-            nameLower: song.title.toLowerCase(),
+            nameLower: (original?.title || song.title).toLowerCase(),
             coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
             durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
             genres: allGenres,
             listeners: metadata?.listeners || 0,
             tags: metadata?.rawTags || [],
-            searchTokens: this.generateSearchTokens(song.title + ' ' + song.artistName),
+            searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + song.artistName),
             createdAt: new Date(),
             updatedAt: new Date(),
           };
@@ -1502,6 +1510,7 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
       id,
       title: data.title,
       artistName: data.artistName,
+      originalName: data.originalName || data.videoTitle || data.title,
       youtubeId: data.youtubeId,
       thumbnailUrl: data.coverImageUrl,
       duration: data.durationSeconds,
@@ -1672,6 +1681,7 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
               id: doc.id,
               title: songData.title,
               artistName: songData.artistName,
+              originalName: songData.originalName || songData.videoTitle || songData.title,
               youtubeId: songData.youtubeId,
               thumbnailUrl: songData.coverImageUrl || s.thumbnailUrl,
               duration: songData.durationSeconds,
@@ -1739,7 +1749,12 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
   private deduplicateByTitleArtist(songs: any[]): any[] {
     const seen = new Set<string>();
     return songs.filter(s => {
-      const key = `${(s.title || '').toLowerCase().trim()}::${(s.artistName || '').toLowerCase().trim()}`;
+      const title = (s.title || '').trim();
+      const artist = (s.artistName || '').trim();
+      // New songs have empty title/artist — dedupe by originalName or youtubeId instead.
+      const key = title && artist
+        ? `${title.toLowerCase()}::${artist.toLowerCase()}`
+        : `orig::${(s.originalName || s.youtubeId || '').toLowerCase()}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

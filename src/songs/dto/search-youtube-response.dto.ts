@@ -2,6 +2,7 @@ export class SearchSongDto {
   id?: string;
   title: string;
   artistName: string;
+  originalName?: string; // raw/uncleaned title (e.g. YouTube video title before cleaning)
   youtubeId: string;
   thumbnailUrl: string;
   duration: number;
