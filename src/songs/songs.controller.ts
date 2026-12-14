@@ -5,8 +5,6 @@ import { OptionalAuthGuard } from '../auth/optional-auth.guard';
 import { SongsService } from './songs.service';
 import { PaginationDto } from './dto/pagination.dto';
 import { SearchYouTubeResponseDto, SearchSongDto } from './dto/search-youtube-response.dto';
-import { createReadStream, existsSync, statSync } from 'fs';
-import { join } from 'path';
 
 @UseGuards(OptionalAuthGuard)
 @Controller('songs')
@@ -168,29 +166,10 @@ export class SongsController {
   }
 
   @Get('whisper-model')
-  async downloadWhisperModel(@Res() res: Response): Promise<void> {
-    const logger = new Logger('WhisperModel');
-    const modelPath = process.env.WHISPER_MODEL_PATH ?? join(process.cwd(), 'models', 'ggml-base.q5_0.bin');
-
-    if (!existsSync(modelPath)) {
-      res.status(404).json({
-        message: 'Whisper model not found on server. Place ggml-base.q5_0.bin at ' + modelPath,
-      });
-      return;
-    }
-
-    const stat = statSync(modelPath);
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Length', stat.size);
-    res.setHeader('Content-Disposition', 'attachment; filename="ggml-base.q5_0.bin"');
-    res.setHeader('Accept-Ranges', 'bytes');
-
-    const stream = createReadStream(modelPath);
-    stream.pipe(res);
-
-    stream.on('error', (err) => {
-      logger.error(`Model stream error: ${err.message}`);
-      if (!res.writableEnded) res.status(500).json({ message: err.message });
-    });
+  downloadWhisperModel(@Res() res: Response): void {
+    const url =
+      process.env.WHISPER_MODEL_URL ??
+      'https://storage.googleapis.com/music-app-e8267.firebasestorage.app/whisper/ggml-base.q5_0.bin';
+    res.redirect(302, url);
   }
 }
