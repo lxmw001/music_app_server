@@ -6,3 +6,4 @@ coverage
 *.log
 .idea/
 chat.json
+models/
