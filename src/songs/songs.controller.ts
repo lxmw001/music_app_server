@@ -7,7 +7,7 @@ import { PaginationDto } from './dto/pagination.dto';
 import { SearchYouTubeResponseDto, SearchSongDto } from './dto/search-youtube-response.dto';
 import { createReadStream } from 'fs';
 import { join } from 'path';
-import * as http from 'http';
+import axios from 'axios';
 
 @UseGuards(OptionalAuthGuard)
 @Controller('songs')
@@ -40,6 +40,7 @@ export class SongsController {
 
   @Get('whisper-model')
   async downloadWhisperModel(@Res() res: Response): Promise<void> {
+    const logger = new Logger('WhisperModel');
     const modelUrl = 'https://firebasestorage.googleapis.com/v0/b/music-app-e8267.firebasestorage.app/files/~2Fwhisper';
     try {
       const response = await axios.get(modelUrl, { responseType: 'stream' });
@@ -47,7 +48,7 @@ export class SongsController {
       res.setHeader('Content-Disposition', 'attachment; filename="ggml-base.q5_1.bin"');
       response.data.pipe(res);
     } catch (error) {
-      this.logger.error(`Whisper model download failed: ${(error as Error).message}`);
+      logger.error(`Whisper model download failed: ${(error as Error).message}`);
       res.status(500).json({ message: 'Failed to download model from storage' });
     }
   }
@@ -180,13 +181,5 @@ export class SongsController {
       if (!res.headersSent) res.status(500).json({ message: err.message });
       if (!res.writableEnded) res.end();
     });
-  }
-
-  @Get('whisper-model')
-  downloadWhisperModel(@Res() res: Response): void {
-    const url =
-      process.env.WHISPER_MODEL_URL ??
-      'https://storage.googleapis.com/music-app-e8267.firebasestorage.app/whisper/ggml-base.q5_0.bin';
-    res.redirect(302, url);
   }
 }
