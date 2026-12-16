@@ -7,6 +7,7 @@ import { GeminiService } from '../sync/gemini.service';
 import { YouTubeService } from '../sync/youtube.service';
 import { LastFmService } from '../sync/lastfm.service';
 import { SongDeduplicationService } from './song-deduplication.service';
+import { MusicMetadataService } from './music-metadata.service';
 import { CacheKeys } from '../cache/cache-keys';
 import { PaginationDto } from './dto/pagination.dto';
 import { SongResponseDto } from './dto/song-response.dto';
@@ -47,6 +48,7 @@ export class SongsService implements OnModuleInit {
     private readonly gemini: GeminiService,
     private readonly youtube: YouTubeService,
     private readonly lastfm: LastFmService,
+    private readonly musicMetadata: MusicMetadataService,
     private readonly dedup: SongDeduplicationService,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {}
@@ -570,19 +572,22 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                 const metadata = metadataResults[i];
                 const allGenres = [...new Set([...(classifiedSong?.genres || []), ...(metadata?.tags || [])])].slice(0, 5);
 
+                // Look up song metadata via music APIs (Apple Music, Deezer, MusicBrainz)
+                const songMeta = await this.musicMetadata.getSongMetadata(original?.title || song.title).catch(() => null);
+
                 const songData: any = {
-                  title: '',
+                  title: songMeta?.title || song.title,
                   videoTitle: original?.title || song.title,
                   originalName: original?.title || song.title,
-                  artistName: '',
+                  artistName: songMeta?.artist || song.artistName,
                   youtubeId: song.videoId,
-                  nameLower: (original?.title || song.title).toLowerCase(),
-                  coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
+                  nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
+                  coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
                   durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
                   genres: allGenres,
                   listeners: metadata?.listeners || 0,
                   tags: metadata?.rawTags || [],
-                  searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + (song.artistName || '')),
+                  searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
                   createdAt: new Date(),
                   updatedAt: new Date(),
                 };
@@ -600,7 +605,7 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                 const docRef = await this.firestore.collection('songs').add(songData);
                 if (!seenDbIds.has(docRef.id)) {
                   seenDbIds.add(docRef.id);
-                  songRefs.push({ songId: docRef.id, rank: rankCounter++, videoId: song.videoId, title: song.title, artistName: song.artistName });
+                  songRefs.push({ songId: docRef.id, rank: rankCounter++, videoId: song.videoId, title: songData.title, artistName: songMeta?.artist || song.artistName });
 
                   const dupeVideoIds = [...duplicateMap.entries()]
                     .filter(([, keptId]) => keptId === song.videoId)
@@ -974,22 +979,25 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
             const metadata = metadataResults[i];
             const allGenres = [...new Set([...(song.genres || []), ...(metadata?.tags || [])])].slice(0, 5);
 
+            // Look up song metadata via music APIs
+            const songMeta = await this.musicMetadata.getSongMetadata(original?.title || song.title).catch(() => null);
+
             const songData: any = {
-              title: '',
-              videoTitle: original?.title || song.title,
-              originalName: original?.title || song.title,
-              artistName: '',
-              youtubeId: song.videoId,
-              nameLower: (original?.title || song.title).toLowerCase(),
-              coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
-              durationSeconds: original?.durationSeconds || 0,
-              genres: allGenres,
-              listeners: metadata?.listeners || 0,
-              tags: metadata?.rawTags || [],
-              searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + (song.artistName || '')),
-              createdAt: new Date(),
-              updatedAt: new Date(),
-            };
+                  title: songMeta?.title || original?.title || song.title,
+                  videoTitle: original?.title || song.title,
+                  originalName: original?.title || song.title,
+                  artistName: songMeta?.artist || song.artistName,
+                  youtubeId: song.videoId,
+                  nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
+                  coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
+                  durationSeconds: original?.durationSeconds || 0,
+                  genres: allGenres,
+                  listeners: metadata?.listeners || 0,
+                  tags: metadata?.rawTags || [],
+                  searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
+                  createdAt: new Date(),
+                  updatedAt: new Date(),
+                };
 
             // Only add optional fields if they exist
             if (metadata?.album) songData.album = metadata.album;
@@ -999,7 +1007,7 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
             const docRef = await this.firestore.collection('songs').add(songData);
             if (!seenDbIds.has(docRef.id)) {
               seenDbIds.add(docRef.id);
-              songRefs.push({ songId: docRef.id, rank: rankCounter++, videoId: song.videoId, title: song.title, artistName: song.artistName });
+              songRefs.push({ songId: docRef.id, rank: rankCounter++, videoId: song.videoId, title: songData.title, artistName: songMeta?.artist || song.artistName });
             }
           })
         );
@@ -1149,25 +1157,27 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
           .limit(1)
           .get();
 
-        if (!existingSnapshot.empty) {
+            if (!existingSnapshot.empty) {
           const doc = existingSnapshot.docs[0];
           out.push(this.mapToSongResponse(doc.id, doc.data(), rank++));
           continue;
         }
 
+        const songMeta = await this.musicMetadata.getSongMetadata(original?.title || song.title).catch(() => null);
+
         const songData: any = {
-          title: '',
+          title: songMeta?.title || original?.title || song.title,
           videoTitle: original?.title || song.title,
           originalName: original?.title || song.title,
-          artistName: song.artistName || original?.channelTitle || '',
+          artistName: songMeta?.artist || song.artistName,
           youtubeId: song.videoId,
-          nameLower: (original?.title || song.title).toLowerCase(),
-          coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
+          nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
+          coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
           durationSeconds: original?.durationSeconds || 0,
           genres: allGenres,
           listeners: metadata?.listeners || 0,
           tags: metadata?.rawTags || [],
-          searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + (song.artistName || '')),
+          searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -1356,19 +1366,21 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
           const lastfmGenres = metadata?.tags || [];
           const allGenres = [...new Set([...geminiGenres, ...lastfmGenres])].slice(0, 5);
 
+          const songMeta = await this.musicMetadata.getSongMetadata(original?.title || song.title).catch(() => null);
+
           const songData: any = {
-            title: '',
+            title: songMeta?.title || song.title,
             videoTitle: original?.title || song.title,
             originalName: original?.title || song.title,
-            artistName: song.artistName,
+            artistName: songMeta?.artist || song.artistName,
             youtubeId: song.videoId,
-            nameLower: (original?.title || song.title).toLowerCase(),
-            coverImageUrl: metadata?.albumArt || original?.thumbnailUrl || '',
+            nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
+            coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
             durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
             genres: allGenres,
             listeners: metadata?.listeners || 0,
             tags: metadata?.rawTags || [],
-            searchTokens: this.generateSearchTokens((original?.title || song.title) + ' ' + song.artistName),
+            searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
             createdAt: new Date(),
             updatedAt: new Date(),
           };

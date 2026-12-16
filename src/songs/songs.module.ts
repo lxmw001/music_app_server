@@ -9,11 +9,12 @@ import { SongDeduplicationService } from './song-deduplication.service';
 import { MetadataBackfillScheduler } from './metadata-backfill.scheduler';
 import { TrendingRefreshScheduler } from './trending-refresh.scheduler';
 import { CountrySearchScheduler } from './country-search.scheduler';
+import { MusicMetadataService } from './music-metadata.service';
 
 @Module({
   imports: [FirestoreModule, AuthModule, SyncModule],
   controllers: [SongsController],
-  providers: [SongsService, SearchRefreshScheduler, SongDeduplicationService, MetadataBackfillScheduler, TrendingRefreshScheduler, CountrySearchScheduler],
+  providers: [SongsService, SearchRefreshScheduler, SongDeduplicationService, MetadataBackfillScheduler, TrendingRefreshScheduler, CountrySearchScheduler, MusicMetadataService],
   exports: [SongsService, SongDeduplicationService],
 })
 export class SongsModule {}
