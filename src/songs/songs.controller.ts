@@ -5,6 +5,9 @@ import { OptionalAuthGuard } from '../auth/optional-auth.guard';
 import { SongsService } from './songs.service';
 import { PaginationDto } from './dto/pagination.dto';
 import { SearchYouTubeResponseDto, SearchSongDto } from './dto/search-youtube-response.dto';
+import { createReadStream } from 'fs';
+import { join } from 'path';
+import * as http from 'http';
 
 @UseGuards(OptionalAuthGuard)
 @Controller('songs')
@@ -33,6 +36,20 @@ export class SongsController {
   @Get('search-youtube')
   searchYouTube(@Query('query') query: string, @Query('force') force?: string): Promise<SearchYouTubeResponseDto> {
     return this.songsService.searchYouTube({ query, force: force === 'true' });
+  }
+
+  @Get('whisper-model')
+  async downloadWhisperModel(@Res() res: Response): Promise<void> {
+    const modelUrl = 'https://firebasestorage.googleapis.com/v0/b/music-app-e8267.firebasestorage.app/files/~2Fwhisper';
+    try {
+      const response = await axios.get(modelUrl, { responseType: 'stream' });
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', 'attachment; filename="ggml-base.q5_1.bin"');
+      response.data.pipe(res);
+    } catch (error) {
+      this.logger.error(`Whisper model download failed: ${(error as Error).message}`);
+      res.status(500).json({ message: 'Failed to download model from storage' });
+    }
   }
 
   @Get(':id')
