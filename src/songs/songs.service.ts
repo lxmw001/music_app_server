@@ -18,7 +18,7 @@ interface SongDocument {
   title: string;
   artistName: string;
   originalName?: string;
-  videoTitle?: string;
+  releaseDate?: string;
   durationSeconds: number;
   coverImageUrl: string | null;
   youtubeId: string | null;
@@ -575,22 +575,23 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
                 // Look up song metadata via music APIs (Apple Music, Deezer, MusicBrainz)
                 const songMeta = await this.musicMetadata.getSongMetadata(original?.title || song.title).catch(() => null);
 
-                const songData: any = {
-                  title: songMeta?.title || song.title,
-                  videoTitle: original?.title || song.title,
-                  originalName: original?.title || song.title,
-                  artistName: songMeta?.artist || song.artistName,
-                  youtubeId: song.videoId,
-                  nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
-                  coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
-                  durationSeconds: Math.floor(Number(original?.durationSeconds) || 0),
-                  genres: allGenres,
-                  listeners: metadata?.listeners || 0,
-                  tags: metadata?.rawTags || [],
-                  searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
-                  createdAt: new Date(),
-                  updatedAt: new Date(),
-                };
+            const songData: any = {
+              title: songMeta?.title || original?.title || song.title,
+              videoTitle: original?.title || song.title,
+              originalName: original?.title || song.title,
+              artistName: songMeta?.artist || song.artistName,
+              youtubeId: song.videoId,
+              nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
+              coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
+              durationSeconds: original?.durationSeconds || 0,
+              genres: allGenres,
+              listeners: metadata?.listeners || 0,
+              tags: metadata?.rawTags || [],
+              searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
+              releaseDate: songMeta?.releaseDate,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            };
 
                 // Only add optional fields if they exist
                 if (metadata?.album) songData.album = metadata.album;
@@ -983,21 +984,22 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
             const songMeta = await this.musicMetadata.getSongMetadata(original?.title || song.title).catch(() => null);
 
             const songData: any = {
-                  title: songMeta?.title || original?.title || song.title,
-                  videoTitle: original?.title || song.title,
-                  originalName: original?.title || song.title,
-                  artistName: songMeta?.artist || song.artistName,
-                  youtubeId: song.videoId,
-                  nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
-                  coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
-                  durationSeconds: original?.durationSeconds || 0,
-                  genres: allGenres,
-                  listeners: metadata?.listeners || 0,
-                  tags: metadata?.rawTags || [],
-                  searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
-                  createdAt: new Date(),
-                  updatedAt: new Date(),
-                };
+              title: songMeta?.title || original?.title || song.title,
+              videoTitle: original?.title || song.title,
+              originalName: original?.title || song.title,
+              artistName: songMeta?.artist || song.artistName,
+              youtubeId: song.videoId,
+              nameLower: (songMeta?.title || original?.title || song.title).toLowerCase(),
+              coverImageUrl: songMeta?.imageUrl || metadata?.albumArt || original?.thumbnailUrl || '',
+              durationSeconds: original?.durationSeconds || 0,
+              genres: allGenres,
+              listeners: metadata?.listeners || 0,
+              tags: metadata?.rawTags || [],
+              searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
+              releaseDate: songMeta?.releaseDate,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            };
 
             // Only add optional fields if they exist
             if (metadata?.album) songData.album = metadata.album;
@@ -1178,6 +1180,7 @@ Input: ${JSON.stringify(candidates.map(c => ({ videoId: c.videoId, title: c.titl
           listeners: metadata?.listeners || 0,
           tags: metadata?.rawTags || [],
           searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
+          releaseDate: songMeta?.releaseDate,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -1381,6 +1384,7 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
             listeners: metadata?.listeners || 0,
             tags: metadata?.rawTags || [],
             searchTokens: this.generateSearchTokens((songMeta?.title || original?.title || song.title) + ' ' + (songMeta?.artist || song.artistName || '')),
+            releaseDate: songMeta?.releaseDate,
             createdAt: new Date(),
             updatedAt: new Date(),
           };
