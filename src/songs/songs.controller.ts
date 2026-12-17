@@ -7,6 +7,7 @@ import { PaginationDto } from './dto/pagination.dto';
 import { SearchYouTubeResponseDto, SearchSongDto } from './dto/search-youtube-response.dto';
 import { createReadStream } from 'fs';
 import { join } from 'path';
+import { NextSongsDto } from './dto/next-songs.dto';
 
 @UseGuards(OptionalAuthGuard)
 @Controller('songs')
@@ -43,8 +44,23 @@ export class SongsController {
   }
 
   @Get(':videoId/related')
-  getRelated(@Param('videoId') videoId: string): Promise<SearchSongDto[]> {
-    return this.songsService.getRelatedSongs(videoId);
+  getRelated(
+    @Param('videoId') videoId: string,
+    @Query('limit') limit?: number,
+  ): Promise<SearchSongDto[]> {
+    const parsed = limit ? parseInt(limit as any, 10) : 25;
+    return this.songsService.getRelatedSongs(
+      videoId,
+      Number.isFinite(parsed) ? Math.min(50, Math.max(1, parsed)) : 25,
+    );
+  }
+
+  @Post(':videoId/next')
+  getNextSongs(
+    @Param('videoId') videoId: string,
+    @Body() body: NextSongsDto,
+  ) {
+    return this.songsService.getNextSongs(videoId, body);
   }
 
   @Get(':id/generate-playlist')

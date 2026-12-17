@@ -13,11 +13,18 @@ import { PaginationDto } from './dto/pagination.dto';
 import { SongResponseDto } from './dto/song-response.dto';
 import { SearchYouTubeDto } from './dto/search-youtube.dto';
 import { SearchYouTubeResponseDto, SearchSongDto } from './dto/search-youtube-response.dto';
+import { NextSongsDto } from './dto/next-songs.dto';
+
+export interface NextSongsResult {
+  source: 'related' | 'generated' | 'mixed' | 'none';
+  songs: SearchSongDto[];
+}
 
 interface SongDocument {
   title: string;
   artistName: string;
   originalName?: string;
+  videoTitle?: string;
   releaseDate?: string;
   durationSeconds: number;
   coverImageUrl: string | null;
@@ -1420,6 +1427,95 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
     });
 
     return dedupedPlaylist;
+  }
+
+  /**
+   * Returns a filtered, ordered continuation batch for the player's Up Next
+   * queue. Related videos are the primary source; the generated playlist is a
+   * fallback when the related results cannot fill the requested batch.
+   */
+  async getNextSongs(videoId: string, options: NextSongsDto = {}): Promise<NextSongsResult> {
+    const limit = Math.min(20, Math.max(1, options.limit ?? 10));
+    const minDurationSeconds = Math.max(0, options.minDurationSeconds ?? 60);
+    const maxDurationSeconds = Math.max(
+      minDurationSeconds,
+      options.maxDurationSeconds ?? 20 * 60,
+    );
+    const maxPerArtist = Math.max(1, options.maxPerArtist ?? 2);
+    const excludeIds = new Set<string>([videoId, ...(options.excludeIds ?? [])]);
+    const candidateWindow = Math.max(limit * 3, 20);
+
+    const seenIds = new Set<string>();
+    const seenKeys = new Set<string>();
+    const artistCounts = new Map<string, number>();
+    const songs: SearchSongDto[] = [];
+    let usedRelated = false;
+    let usedGenerated = false;
+
+    const addCandidates = (candidates: SearchSongDto[]): number => {
+      let added = 0;
+      for (const candidate of candidates) {
+        if (songs.length >= limit) break;
+        const candidateId = candidate.youtubeId || candidate.id || '';
+        if (!candidateId || excludeIds.has(candidateId) || seenIds.has(candidateId)) continue;
+
+        const title = (candidate.title || '').trim();
+        const artist = (candidate.artistName || '').trim();
+        const dedupeKey = title && artist
+          ? `${title.toLowerCase()}::${artist.toLowerCase()}`
+          : `orig::${(candidate.originalName || candidateId).toLowerCase()}`;
+        if (seenKeys.has(dedupeKey)) continue;
+
+        if (candidate.duration < minDurationSeconds || candidate.duration > maxDurationSeconds) {
+          continue;
+        }
+
+        const artistKey = artist.toLowerCase();
+        const artistCount = artistCounts.get(artistKey) ?? 0;
+        if (artistKey && artistCount >= maxPerArtist) continue;
+
+        seenIds.add(candidateId);
+        seenKeys.add(dedupeKey);
+        if (artistKey) artistCounts.set(artistKey, artistCount + 1);
+        songs.push(candidate);
+        added++;
+      }
+      return added;
+    };
+
+    let related: SearchSongDto[] = [];
+    try {
+      related = await this.getRelatedSongs(videoId, candidateWindow);
+    } catch (err) {
+      this.logger.warn(`Next songs related lookup failed for ${videoId}: ${err?.message ?? err}`);
+    }
+    if (addCandidates(related) > 0) usedRelated = true;
+
+    if (songs.length < limit) {
+      try {
+        const generated = await this.generatePlaylist(
+          videoId,
+          candidateWindow,
+          undefined,
+          true,
+        );
+        if (addCandidates(generated) > 0) usedGenerated = true;
+      } catch (err) {
+        this.logger.warn(`Next songs playlist fallback failed for ${videoId}: ${err?.message ?? err}`);
+        if (songs.length === 0) throw err;
+      }
+    }
+
+    const source = usedRelated && usedGenerated
+      ? 'mixed'
+      : usedRelated
+        ? 'related'
+        : usedGenerated
+          ? 'generated'
+          : 'none';
+
+    this.logger.log(`Next songs for ${videoId}: ${songs.length} (${source})`);
+    return { source, songs };
   }
 
   async refreshMetadata(songId: string): Promise<{ success: boolean; message: string }> {

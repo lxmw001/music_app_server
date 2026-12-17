@@ -120,6 +120,105 @@ describe('SongsService', () => {
   });
 });
 
+describe('SongsService.getNextSongs', () => {
+  let service: SongsService;
+
+  beforeEach(async () => {
+    const module = await Test.createTestingModule({
+      providers: [
+        SongsService,
+        { provide: FirestoreService, useValue: createMockFirestore() },
+        { provide: GeminiService, useValue: { cleanTitle: jest.fn(), generate: jest.fn() } },
+        { provide: YouTubeService, useValue: { searchVideos: jest.fn(), getVideoTitles: jest.fn().mockResolvedValue({}) } },
+        { provide: LastFmService, useValue: { searchTrack: jest.fn(), getSimilarTracks: jest.fn() } },
+        { provide: SongDeduplicationService, useValue: {
+          getCanonicalSongId: jest.fn().mockResolvedValue(null),
+          deduplicateByCode: jest.fn().mockReturnValue({ unique: [], duplicateMap: new Map() }),
+          recordDuplicate: jest.fn().mockResolvedValue(undefined),
+          recordDistinct: jest.fn().mockResolvedValue(undefined),
+        }},
+        { provide: MusicMetadataService, useValue: { getSongMetadata: jest.fn().mockResolvedValue(null) } },
+        { provide: CACHE_MANAGER, useValue: createMockCache() },
+      ],
+    }).compile();
+
+    service = module.get(SongsService);
+  });
+
+  const candidate = (id: string, title: string, artistName: string, duration = 180) => ({
+    id: `doc-${id}`,
+    youtubeId: id,
+    title,
+    artistName,
+    thumbnailUrl: '',
+    duration,
+    rank: 0,
+    genres: [],
+    tags: [],
+  });
+
+  it('excludes, deduplicates, filters duration, caps artists, and stops at limit', async () => {
+    const related = [
+      candidate('seed', 'Seed', 'Artist'),
+      candidate('excluded', 'Excluded', 'Artist'),
+      candidate('a1', 'One', 'A'),
+      candidate('a2', 'One', 'A'),
+      candidate('short', 'Short', 'C', 30),
+      candidate('long', 'Long', 'D', 1000),
+      candidate('b1', 'B1', 'B'),
+      candidate('b2', 'B2', 'B'),
+      candidate('b3', 'B3', 'B'),
+      candidate('c1', 'C1', 'C'),
+      candidate('e1', 'E1', 'E'),
+    ];
+    jest.spyOn(service, 'getRelatedSongs').mockResolvedValue(related as any);
+    const generate = jest.spyOn(service, 'generatePlaylist').mockResolvedValue([] as any);
+
+    const result = await service.getNextSongs('seed', {
+      excludeIds: ['excluded'],
+      limit: 4,
+      minDurationSeconds: 60,
+      maxDurationSeconds: 900,
+      maxPerArtist: 2,
+    });
+
+    expect(result.source).toBe('related');
+    expect(result.songs.map(s => s.youtubeId)).toEqual(['a1', 'b1', 'b2', 'c1']);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('fills the remainder from generatePlaylist and reports mixed', async () => {
+    jest.spyOn(service, 'getRelatedSongs').mockResolvedValue([
+      candidate('r1', 'Related One', 'A'),
+    ] as any);
+    const generate = jest.spyOn(service, 'generatePlaylist').mockResolvedValue([
+      candidate('r1-dup', 'Related One', 'A'),
+      candidate('g1', 'Generated One', 'B'),
+      candidate('g2', 'Generated Two', 'C'),
+    ] as any);
+
+    const result = await service.getNextSongs('seed', { limit: 3 });
+
+    expect(result.source).toBe('mixed');
+    expect(result.songs.map(s => s.youtubeId)).toEqual(['r1', 'g1', 'g2']);
+    expect(generate).toHaveBeenCalledWith('seed', 20, undefined, true);
+  });
+
+  it('returns source none when both sources have no usable candidates', async () => {
+    jest.spyOn(service, 'getRelatedSongs').mockResolvedValue([] as any);
+    jest.spyOn(service, 'generatePlaylist').mockResolvedValue([] as any);
+
+    await expect(service.getNextSongs('seed')).resolves.toEqual({ source: 'none', songs: [] });
+  });
+
+  it('throws when both sources fail', async () => {
+    jest.spyOn(service, 'getRelatedSongs').mockRejectedValue(new Error('related down'));
+    jest.spyOn(service, 'generatePlaylist').mockRejectedValue(new Error('playlist down'));
+
+    await expect(service.getNextSongs('seed')).rejects.toThrow('playlist down');
+  });
+});
+
 // ─── generatePlaylist — bug condition (Property 1) ───────────────────────────
 // Validates: Requirements 1.1, 1.2, 1.3
 // These tests MUST FAIL on unfixed code — failure confirms the bug exists.
