@@ -10,10 +10,11 @@ import { MetadataBackfillScheduler } from './metadata-backfill.scheduler';
 import { TrendingRefreshScheduler } from './trending-refresh.scheduler';
 import { CountrySearchScheduler } from './country-search.scheduler';
 import { MusicMetadataService } from './music-metadata.service';
+import { ModelController } from './model.controller';
 
 @Module({
   imports: [FirestoreModule, AuthModule, SyncModule],
-  controllers: [SongsController],
+  controllers: [SongsController, ModelController],
   providers: [SongsService, SearchRefreshScheduler, SongDeduplicationService, MetadataBackfillScheduler, TrendingRefreshScheduler, CountrySearchScheduler, MusicMetadataService],
   exports: [SongsService, SongDeduplicationService],
 })
