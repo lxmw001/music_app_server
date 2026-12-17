@@ -7,6 +7,7 @@ import { GeminiService } from '../sync/gemini.service';
 import { YouTubeService } from '../sync/youtube.service';
 import { LastFmService } from '../sync/lastfm.service';
 import { SongDeduplicationService } from './song-deduplication.service';
+import { MusicMetadataService } from './music-metadata.service';
 import {
   createMockFirestore,
   createMockCache,
@@ -35,6 +36,7 @@ describe('SongsService', () => {
           recordDuplicate: jest.fn().mockResolvedValue(undefined),
           recordDistinct: jest.fn().mockResolvedValue(undefined),
         }},
+        { provide: MusicMetadataService, useValue: { getSongMetadata: jest.fn().mockResolvedValue(null) }},
         { provide: CACHE_MANAGER, useValue: mockCache },
       ],
     }).compile();
@@ -171,6 +173,7 @@ describe("generatePlaylist — bug condition (Property 1)", () => {
             recordDistinct: jest.fn().mockResolvedValue(undefined),
           },
         },
+        { provide: MusicMetadataService, useValue: { getSongMetadata: jest.fn().mockResolvedValue(null) }},
         { provide: CACHE_MANAGER, useValue: createMockCache() },
       ],
     }).compile();
@@ -256,6 +259,7 @@ describe("generatePlaylist — preservation (Property 2)", () => {
             recordDistinct: jest.fn().mockResolvedValue(undefined),
           },
         },
+        { provide: MusicMetadataService, useValue: { getSongMetadata: jest.fn().mockResolvedValue(null) }},
         { provide: CACHE_MANAGER, useValue: createMockCache() },
       ],
     }).compile();
