@@ -38,7 +38,7 @@ export class SongsController {
     return this.songsService.searchYouTube({ query, force: force === 'true' });
   }
 
-  @Get('whisper-model')
+  @Get('model/whisper')
   async downloadWhisperModel(@Res() res: Response): Promise<void> {
     const logger = new Logger('WhisperModel');
     const modelUrl = 'https://firebasestorage.googleapis.com/v0/b/music-app-e8267.firebasestorage.app/files/~2Fwhisper';
