@@ -10,7 +10,7 @@ export class ModelController {
 
   @Get('whisper')
   async downloadWhisperModel(@Res() res: Response): Promise<void> {
-    const modelUrl = process.env.WHISPER_MODEL_URL || 'https://firebasestorage.googleapis.com/v0/b/music-app-e8267.firebasestorage.app/o/whisper%2Fggml-base.q5_1.bin';
+    const modelUrl = process.env.WHISPER_MODEL_URL || 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.q5_1.bin';
     try {
       const response = await axios.get(modelUrl, { responseType: 'stream' });
       res.setHeader('Content-Type', 'application/octet-stream');
