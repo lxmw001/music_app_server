@@ -201,7 +201,42 @@ describe('SongsService.getNextSongs', () => {
 
     expect(result.source).toBe('mixed');
     expect(result.songs.map(s => s.youtubeId)).toEqual(['r1', 'g1', 'g2']);
-    expect(generate).toHaveBeenCalledWith('seed', 20, undefined, true);
+    expect(generate).toHaveBeenCalledWith('seed', 30, undefined, true);
+  });
+
+  it('filters and ranks the online mix using seed artist and genre metadata', async () => {
+    const related = [
+      { ...candidate('wrong-genre', 'Dance Track', 'Other Artist'), genres: ['rock'] },
+      { ...candidate('same-artist', 'Another Track', 'Seed Artist') },
+      { ...candidate('same-genre', 'Pop Song', 'Other Artist'), genres: ['pop'] },
+      { ...candidate('blocked-live', 'Seed Song Live', 'Seed Artist'), genres: ['pop'] },
+      { ...candidate('too-long', 'Long Pop', 'Other Artist', 700), genres: ['pop'] },
+      {
+        ...candidate('close-year', 'Different Title', 'Other Artist'),
+        genres: ['pop'],
+        releaseDate: '2021-01-01',
+      },
+    ];
+    jest.spyOn(service, 'getRelatedSongs').mockResolvedValue(related as any);
+    const generate = jest.spyOn(service, 'generatePlaylist').mockResolvedValue([] as any);
+
+    const result = await service.getNextSongs('seed', {
+      limit: 4,
+      seedTitle: 'Seed Song',
+      seedArtist: 'Seed Artist',
+      seedGenres: ['pop'],
+      seedReleaseYear: 2020,
+    });
+
+    expect(result.songs.map(s => s.youtubeId)).toEqual([
+      'same-artist',
+      'close-year',
+      'same-genre',
+    ]);
+    expect(result.songs.some(s => s.youtubeId === 'wrong-genre')).toBe(false);
+    expect(result.songs.some(s => s.youtubeId === 'blocked-live')).toBe(false);
+    expect(result.songs.some(s => s.youtubeId === 'too-long')).toBe(false);
+    expect(generate).toHaveBeenCalled();
   });
 
   it('returns source none when both sources have no usable candidates', async () => {

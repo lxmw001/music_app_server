@@ -20,6 +20,134 @@ export interface NextSongsResult {
   songs: SearchSongDto[];
 }
 
+interface NextMixSeed {
+  title: string;
+  artist: string;
+  genres: string[];
+  releaseYear?: number;
+}
+
+const NEXT_MIX_BLOCKED_TITLE =
+  /\b(live|en vivo|concierto|directo|cover|karaoke|karaoké|reaction|reacci[oó]n|tutorial|how to|full album|[aá]lbum completo|playlist|megamix|mix\s+\d|\d+\s*(hours?|horas?|hrs?)|slowed|reverb|sped up|speed up|nightcore|8d audio|instrumental|lofi|lo-fi|bass boosted|loop|ringtone|tono de llamada|behind the scenes|making of|trailer|entrevista|interview|audiolibro|podcast|compilation|recopilaci[oó]n|top \d+|grandes [eé]xitos|greatest hits)\b/i;
+const NEXT_MIX_VARIANT_TITLE = /\b(remix|rmx|edit|bootleg|mashup|versi[oó]n)\b/i;
+const NEXT_MIX_STOP_WORDS = new Set([
+  'the', 'you', 'and', 'my', 'your', 'love', 'me', 'to', 'in', 'of', 'is', 'it',
+  'baby', 'with', 'for', 'on', 'not', 'feel', 'we', 'this', 'that', 'all', 'night',
+  'when', 'down', 'dont', "don't", 'que', 'contigo', 'como', 'para', 'una', 'uno',
+]);
+
+function normalizeMixText(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeMixArtist(value: string | null | undefined): string {
+  return normalizeMixText(value)
+    .replace(/\b(topic|vevo|official|music|tv)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function mixGenreFamily(value: string): string | null {
+  const genre = normalizeMixText(value);
+  if (/(metal|rock|punk|grunge|alternat|indie|hardcore)/.test(genre)) return 'rock';
+  if (/(electronic|electronica|edm|dance|house|techno|trance|disco|dubstep|synth)/.test(genre)) return 'electronic';
+  if (/(hip hop|hiphop|rap|trap|urban|reggaeton|r b|rnb|soul|funk)/.test(genre)) return 'urban';
+  if (/(reggae|dancehall|ska)/.test(genre)) return 'reggae';
+  if (/(jazz|blues|classical|clasica|opera|soundtrack|banda sonora|orchestra|ambient)/.test(genre)) return 'jazz';
+  if (/(folk|country|acoustic|acustic|flamenco|bolero|ranchera|regional|norteno|banda|cumbia|salsa|bachata|merengue|vallenato)/.test(genre)) return 'folk';
+  if (/(pop|latin|latino|k pop|j pop)/.test(genre)) return 'pop';
+  return null;
+}
+
+const NEXT_MIX_COMPATIBLE_FAMILIES: Record<string, string[]> = {
+  rock: ['rock'],
+  electronic: ['electronic', 'pop'],
+  pop: ['pop', 'electronic', 'urban', 'folk', 'jazz'],
+  urban: ['urban', 'pop', 'reggae'],
+  reggae: ['reggae', 'urban'],
+  folk: ['folk', 'pop'],
+  jazz: ['jazz', 'pop'],
+};
+
+function mixGenreMatch(seedGenres: string[], candidateGenres: string[] | undefined): number {
+  const candidate = candidateGenres ?? [];
+  if (seedGenres.length === 0 || candidate.length === 0) return 0;
+
+  const seedNormalized = new Set(seedGenres.map(normalizeMixText).filter(Boolean));
+  if (candidate.some(g => seedNormalized.has(normalizeMixText(g)))) return 2;
+
+  const seedFamilies = new Set(
+    seedGenres.map(mixGenreFamily).filter((g): g is string => Boolean(g)),
+  );
+  const candidateFamilies = new Set(
+    candidate.map(mixGenreFamily).filter((g): g is string => Boolean(g)),
+  );
+  for (const seedFamily of seedFamilies) {
+    for (const candidateFamily of candidateFamilies) {
+      if ((NEXT_MIX_COMPATIBLE_FAMILIES[seedFamily] ?? []).includes(candidateFamily)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+function isSameMixArtist(seed: NextMixSeed, candidate: SearchSongDto): boolean {
+  const seedArtist = normalizeMixArtist(seed.artist);
+  const candidateArtist = normalizeMixArtist(candidate.artistName);
+  return Boolean(seedArtist) && seedArtist === candidateArtist;
+}
+
+function isRelevantNextMixCandidate(seed: NextMixSeed, candidate: SearchSongDto): boolean {
+  if (isSameMixArtist(seed, candidate)) return true;
+  return mixGenreMatch(seed.genres, candidate.genres) > 0;
+}
+
+function isBlockedNextMixTitle(title: string | null | undefined, seedTitle: string): boolean {
+  const normalized = normalizeMixText(title);
+  if (!normalized || normalized === normalizeMixText(seedTitle)) return true;
+  if (NEXT_MIX_BLOCKED_TITLE.test(title ?? '') || NEXT_MIX_VARIANT_TITLE.test(title ?? '')) {
+    return true;
+  }
+  return false;
+}
+
+function mixTitleTokens(title: string | null | undefined): string[] {
+  return normalizeMixText(title)
+    .split(' ')
+    .filter(token => token.length > 2 && !NEXT_MIX_STOP_WORDS.has(token));
+}
+
+function mixReleaseYear(releaseDate: string | undefined): number | undefined {
+  const match = /^(\d{4})/.exec(releaseDate ?? '');
+  return match ? Number(match[1]) : undefined;
+}
+
+function nextMixScore(seed: NextMixSeed, candidate: SearchSongDto): number {
+  let score = 0;
+  if (isSameMixArtist(seed, candidate)) score += 4;
+
+  const genreMatch = mixGenreMatch(seed.genres, candidate.genres);
+  score += genreMatch === 2 ? 3 : genreMatch === 1 ? 1.5 : 0;
+
+  const seedTokens = new Set(mixTitleTokens(seed.title));
+  const sharedTokens = mixTitleTokens(candidate.title).filter(t => seedTokens.has(t));
+  score += Math.min(2, sharedTokens.length * 0.5);
+
+  const candidateYear = mixReleaseYear(candidate.releaseDate);
+  if (seed.releaseYear && candidateYear) {
+    const difference = Math.abs(seed.releaseYear - candidateYear);
+    if (difference <= 20) score += Math.max(0, 1 - difference / 20);
+  }
+  return score;
+}
+
 interface SongDocument {
   title: string;
   artistName: string;
@@ -1435,15 +1563,22 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
    * fallback when the related results cannot fill the requested batch.
    */
   async getNextSongs(videoId: string, options: NextSongsDto = {}): Promise<NextSongsResult> {
-    const limit = Math.min(20, Math.max(1, options.limit ?? 10));
+    const limit = Math.min(30, Math.max(1, options.limit ?? 15));
     const minDurationSeconds = Math.max(0, options.minDurationSeconds ?? 60);
     const maxDurationSeconds = Math.max(
       minDurationSeconds,
-      options.maxDurationSeconds ?? 20 * 60,
+      options.maxDurationSeconds ?? 10 * 60,
     );
     const maxPerArtist = Math.max(1, options.maxPerArtist ?? 2);
     const excludeIds = new Set<string>([videoId, ...(options.excludeIds ?? [])]);
-    const candidateWindow = Math.max(limit * 3, 20);
+    const candidateWindow = Math.max(limit * 3, 30);
+    const seed: NextMixSeed = {
+      title: (options.seedTitle ?? '').trim(),
+      artist: (options.seedArtist ?? '').trim(),
+      genres: options.seedGenres ?? [],
+      releaseYear: options.seedReleaseYear,
+    };
+    const hasSeedMetadata = Boolean(seed.artist || seed.genres.length > 0);
 
     const seenIds = new Set<string>();
     const seenKeys = new Set<string>();
@@ -1451,10 +1586,28 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
     const songs: SearchSongDto[] = [];
     let usedRelated = false;
     let usedGenerated = false;
+    let lastArtist = '';
 
     const addCandidates = (candidates: SearchSongDto[]): number => {
+      let pool = candidates;
+      if (hasSeedMetadata) {
+        pool = pool
+          .filter(candidate =>
+            !isBlockedNextMixTitle(candidate.title, seed.title) &&
+            isRelevantNextMixCandidate(seed, candidate),
+          )
+          .map((candidate, order) => ({
+            candidate,
+            order,
+            score: nextMixScore(seed, candidate),
+          }))
+          .sort((a, b) => b.score - a.score || a.order - b.order)
+          .map(entry => entry.candidate);
+      }
+
       let added = 0;
-      for (const candidate of candidates) {
+      for (let index = 0; index < pool.length; index++) {
+        const candidate = pool[index];
         if (songs.length >= limit) break;
         const candidateId = candidate.youtubeId || candidate.id || '';
         if (!candidateId || excludeIds.has(candidateId) || seenIds.has(candidateId)) continue;
@@ -1473,11 +1626,23 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
         const artistKey = artist.toLowerCase();
         const artistCount = artistCounts.get(artistKey) ?? 0;
         if (artistKey && artistCount >= maxPerArtist) continue;
+        if (hasSeedMetadata && artistKey && artistKey === lastArtist) {
+          const hasDifferentArtistLater = pool.slice(index + 1).some(nextCandidate => {
+            const nextArtist = normalizeMixArtist(nextCandidate.artistName);
+            const nextId = nextCandidate.youtubeId || nextCandidate.id || '';
+            return Boolean(nextId) &&
+              !excludeIds.has(nextId) &&
+              !seenIds.has(nextId) &&
+              nextArtist !== normalizeMixArtist(artist);
+          });
+          if (hasDifferentArtistLater) continue;
+        }
 
         seenIds.add(candidateId);
         seenKeys.add(dedupeKey);
         if (artistKey) artistCounts.set(artistKey, artistCount + 1);
         songs.push(candidate);
+        lastArtist = artistKey;
         added++;
       }
       return added;

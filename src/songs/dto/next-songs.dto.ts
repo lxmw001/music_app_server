@@ -9,6 +9,25 @@ import {
 
 export class NextSongsDto {
   @IsOptional()
+  @IsString()
+  seedTitle?: string;
+
+  @IsOptional()
+  @IsString()
+  seedArtist?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  seedGenres?: string[];
+
+  @IsOptional()
+  @IsInt()
+  @Min(1800)
+  @Type(() => Number)
+  seedReleaseYear?: number;
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   excludeIds?: string[];
