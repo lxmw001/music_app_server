@@ -44,9 +44,18 @@ export class SearchArtistDto {
   rank: number;
 }
 
+export class SearchPlaylistDto {
+  playlistId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl: string;
+  rank: number;
+}
+
 export class SearchYouTubeResponseDto {
   songs: SearchSongDto[];
   mixes: SearchMixDto[];
   videos: SearchVideoDto[];
   artists: SearchArtistDto[];
+  playlists?: SearchPlaylistDto[];
 }

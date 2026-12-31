@@ -38,6 +38,18 @@ export class SongsController {
     return this.songsService.searchYouTube({ query, force: force === 'true' });
   }
 
+  @Get('playlists/:playlistId/tracks')
+  getPlaylistTracks(
+    @Param('playlistId') playlistId: string,
+    @Query('limit') limit?: string,
+  ): Promise<SearchSongDto[]> {
+    const parsed = limit ? parseInt(limit as any, 10) : 50;
+    return this.songsService.getPlaylistTracks(
+      playlistId,
+      Number.isFinite(parsed) ? Math.min(100, Math.max(1, parsed)) : 50,
+    );
+  }
+
   @Get(':id')
   findById(@Param('id') id: string): Promise<SearchSongDto> {
     return this.songsService.findById(id);

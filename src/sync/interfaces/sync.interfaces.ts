@@ -13,6 +13,13 @@ export interface YouTubeSearchResult {
   playable?: boolean;
 }
 
+export interface YouTubePlaylistResult {
+  playlistId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl?: string;
+}
+
 export interface RawYouTubeResult extends YouTubeSearchResult {
   genre: string;
   artistRank: number;

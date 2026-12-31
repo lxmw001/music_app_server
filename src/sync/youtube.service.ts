@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
-import { YouTubeSearchResult } from './interfaces/sync.interfaces';
+import { YouTubeSearchResult, YouTubePlaylistResult } from './interfaces/sync.interfaces';
 
 const YOUTUBE_SEARCH_URL = 'https://www.googleapis.com/youtube/v3/search';
 const YOUTUBE_VIDEOS_URL = 'https://www.googleapis.com/youtube/v3/videos';
+const YOUTUBE_PLAYLIST_ITEMS_URL = 'https://www.googleapis.com/youtube/v3/playlistItems';
 
 @Injectable()
 export class YouTubeService {
@@ -124,6 +125,63 @@ export class YouTubeService {
 
   private isQuotaError(error: any): boolean {
     return error?.response?.data?.error?.errors?.[0]?.reason === 'quotaExceeded';
+  }
+
+  /** Search YouTube for playlists (type=playlist). Best-effort: returns [] on failure. */
+  async searchPlaylists(query: string, maxResults: number = 10): Promise<YouTubePlaylistResult[]> {
+    if (this.apiKeys.length === 0) return [];
+    try {
+      const searchResponse = await axios.get(YOUTUBE_SEARCH_URL, {
+        params: {
+          key: this.getCurrentApiKey(),
+          q: query,
+          part: 'snippet',
+          type: 'playlist',
+          maxResults,
+        },
+      });
+      return (searchResponse.data.items ?? []).map((item: any) => ({
+        playlistId: item.id?.playlistId as string,
+        title: item.snippet.title as string,
+        channelTitle: item.snippet.channelTitle as string,
+        thumbnailUrl:
+          item.snippet.thumbnails?.high?.url ||
+          item.snippet.thumbnails?.medium?.url ||
+          item.snippet.thumbnails?.default?.url || '',
+      })).filter((p: YouTubePlaylistResult) => p.playlistId);
+    } catch (error) {
+      this.logger.warn(`Playlist search failed: ${error?.message}`);
+      return [];
+    }
+  }
+
+  /** Fetch a playlist's video ids (up to maxResults). Returns [] on failure. */
+  async getPlaylistVideoIds(playlistId: string, maxResults: number = 50): Promise<string[]> {
+    if (this.apiKeys.length === 0) return [];
+    const ids: string[] = [];
+    let pageToken: string | undefined;
+    try {
+      while (ids.length < maxResults) {
+        const response = await axios.get(YOUTUBE_PLAYLIST_ITEMS_URL, {
+          params: {
+            key: this.getCurrentApiKey(),
+            playlistId,
+            part: 'contentDetails',
+            maxResults: Math.min(50, maxResults - ids.length),
+            pageToken,
+          },
+        });
+        for (const item of response.data.items ?? []) {
+          const videoId = item.contentDetails?.videoId;
+          if (videoId) ids.push(videoId);
+        }
+        pageToken = response.data.nextPageToken as string | undefined;
+        if (!pageToken) break;
+      }
+    } catch (error) {
+      this.logger.warn(`Playlist items failed for ${playlistId}: ${error?.message}`);
+    }
+    return ids;
   }
 
   private parseDuration(iso8601: string): number {

@@ -273,6 +273,71 @@ export class SongsService implements OnModuleInit {
     return response;
   }
 
+  /**
+   * Fetch the tracks of a YouTube playlist. Maps video ids to known songs
+   * docs; unknown videos are returned as lightweight song entries (no
+   * Gemini/Last.fm enrichment — that happens on play, like search does).
+   */
+  async getPlaylistTracks(playlistId: string, limit: number = 50): Promise<SearchSongDto[]> {
+    const key = CacheKeys.playlistTracks(playlistId);
+    const cached = await this.cache.get<SearchSongDto[]>(key);
+    if (cached) return cached;
+
+    const videoIds = await this.youtube.getPlaylistVideoIds(playlistId, limit);
+    if (videoIds.length === 0) return [];
+
+    // Map video ids to known songs docs
+    const idChunks = this.chunkArray(videoIds, 10);
+    const snapshots = await Promise.all(
+      idChunks.map(chunk =>
+        this.firestore.collection('songs').where('youtubeId', 'in', chunk).get(),
+      ),
+    );
+    const knownByVideoId = new Map<string, any>();
+    for (const snapshot of snapshots) {
+      for (const doc of snapshot.docs) {
+        const data = doc.data();
+        if (data.youtubeId) knownByVideoId.set(data.youtubeId, { id: doc.id, ...data });
+      }
+    }
+
+    const tracks: SearchSongDto[] = videoIds
+      .map((videoId, index) => {
+        const known = knownByVideoId.get(videoId);
+        if (known) {
+          const data = known as SongDocument & { id: string };
+          return {
+            id: known.id,
+            title: data.title,
+            artistName: data.artistName,
+            originalName: data.originalName || data.videoTitle || data.title,
+            duration: data.durationSeconds,
+            thumbnailUrl: data.coverImageUrl,
+            youtubeId: data.youtubeId,
+            genres: data.genres || [],
+            tags: data.tags || [],
+            rank: index + 1,
+            ...this.resolveStreamUrl(data as SongDocument),
+          };
+        }
+        // Unknown video: minimal entry (plays via YouTube like search mixes do)
+        return {
+          title: '',
+          artistName: '',
+          duration: 0,
+          thumbnailUrl: '',
+          youtubeId: videoId,
+          genres: [],
+          tags: [],
+          rank: index + 1,
+        } as SearchSongDto;
+      })
+      .filter(s => s.youtubeId);
+
+    await this.cache.set(key, tracks, 600_000);
+    return tracks;
+  }
+
   async findAll(pagination: PaginationDto): Promise<SearchSongDto[]> {
     const { page, pageSize } = pagination;
     const limit = page * pageSize;
@@ -507,8 +572,11 @@ export class SongsService implements OnModuleInit {
       );
     }
 
-    // YouTube search using refined query
-    const results = await this.youtube.searchVideos(effectiveQuery, 20);
+    // YouTube search using refined query (videos + playlists in parallel)
+    const [results, playlistResults] = await Promise.all([
+      this.youtube.searchVideos(effectiveQuery, 20),
+      this.youtube.searchPlaylists(effectiveQuery, 5).catch(() => []),
+    ]);
 
     const allVideoIds = results.map(r => r.videoId).filter(Boolean);
     const idChunks = this.chunkArray(allVideoIds, 10);
@@ -784,6 +852,13 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
       mixes: classifiedMixes,
       videos: classifiedVideos,
       artists: classifiedArtists,
+      playlists: playlistResults.map((p, i) => ({
+        playlistId: p.playlistId,
+        title: p.title,
+        channelTitle: p.channelTitle,
+        thumbnailUrl: p.thumbnailUrl || '',
+        rank: i + 1,
+      })),
       searchCount: 1,
       lastSearched: new Date(),
       lastUpdated: new Date(),
@@ -2020,6 +2095,7 @@ Input: ${JSON.stringify(relatedVideos.map(r => ({ videoId: r.videoId, title: r.t
       })),
       videos: data.videos || [],
       artists,
+      playlists: data.playlists || [],
     };
   }
 
