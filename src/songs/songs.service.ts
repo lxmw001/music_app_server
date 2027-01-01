@@ -301,16 +301,27 @@ export class SongsService implements OnModuleInit {
       }
     }
 
+    // Enrich unknown videos with YouTube metadata (title/channel/duration)
+    // and drop non-music items (category != Music) and deleted/private videos.
+    const unknownIds = videoIds.filter(id => !knownByVideoId.has(id));
+    const details = unknownIds.length > 0
+      ? await this.youtube.getVideoDetails(unknownIds)
+      : [];
+    const detailByVideoId = new Map(details.map(d => [d.videoId, d]));
+
     const tracks: SearchSongDto[] = videoIds
       .map((videoId, index) => {
         const known = knownByVideoId.get(videoId);
         if (known) {
           const data = known as SongDocument & { id: string };
+          // Some songs docs exist but haven't been enriched yet (empty
+          // title/artist) — fall back to the original YouTube video title.
+          const fallbackTitle = data.title || data.originalName || data.videoTitle || '';
           return {
             id: known.id,
-            title: data.title,
-            artistName: data.artistName,
-            originalName: data.originalName || data.videoTitle || data.title,
+            title: fallbackTitle,
+            artistName: data.artistName || '',
+            originalName: data.originalName || data.videoTitle || fallbackTitle,
             duration: data.durationSeconds,
             thumbnailUrl: data.coverImageUrl,
             youtubeId: data.youtubeId,
@@ -320,19 +331,24 @@ export class SongsService implements OnModuleInit {
             ...this.resolveStreamUrl(data as SongDocument),
           };
         }
-        // Unknown video: minimal entry (plays via YouTube like search mixes do)
+        const detail = detailByVideoId.get(videoId);
+        if (!detail) return null; // deleted/private video
+        // Non-music uploads (podcasts, talk shows, vlogs...) don't belong
+        // in a music playlist view.
+        if (!detail.isMusic) return null;
         return {
-          title: '',
-          artistName: '',
-          duration: 0,
-          thumbnailUrl: '',
+          title: detail.title,
+          artistName: detail.channelTitle,
+          originalName: detail.title,
+          duration: detail.durationSeconds,
+          thumbnailUrl: detail.thumbnailUrl,
           youtubeId: videoId,
           genres: [],
           tags: [],
           rank: index + 1,
         } as SearchSongDto;
       })
-      .filter(s => s.youtubeId);
+      .filter((s): s is SearchSongDto => s !== null);
 
     await this.cache.set(key, tracks, 600_000);
     return tracks;

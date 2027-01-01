@@ -20,6 +20,16 @@ export interface YouTubePlaylistResult {
   thumbnailUrl?: string;
 }
 
+export interface YouTubeVideoDetail {
+  videoId: string;
+  title: string;
+  channelTitle: string;
+  thumbnailUrl: string;
+  durationSeconds: number;
+  /** True when the video's YouTube category is Music (categoryId 10). */
+  isMusic: boolean;
+}
+
 export interface RawYouTubeResult extends YouTubeSearchResult {
   genre: string;
   artistRank: number;

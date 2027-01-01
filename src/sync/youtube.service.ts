@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
-import { YouTubeSearchResult, YouTubePlaylistResult } from './interfaces/sync.interfaces';
+import { YouTubeSearchResult, YouTubePlaylistResult, YouTubeVideoDetail } from './interfaces/sync.interfaces';
 
 const YOUTUBE_SEARCH_URL = 'https://www.googleapis.com/youtube/v3/search';
 const YOUTUBE_VIDEOS_URL = 'https://www.googleapis.com/youtube/v3/videos';
@@ -182,6 +182,46 @@ export class YouTubeService {
       this.logger.warn(`Playlist items failed for ${playlistId}: ${error?.message}`);
     }
     return ids;
+  }
+
+  /**
+   * Fetch metadata (title, channel, duration, thumbnail, category) for
+   * specific video ids (50 per API call, chunked automatically).
+   * Returns [] on failure; videos that no longer exist are simply absent.
+   */
+  async getVideoDetails(videoIds: string[]): Promise<YouTubeVideoDetail[]> {
+    if (this.apiKeys.length === 0 || videoIds.length === 0) return [];
+    const details: YouTubeVideoDetail[] = [];
+    try {
+      for (let i = 0; i < videoIds.length; i += 50) {
+        const chunk = videoIds.slice(i, i + 50);
+        const response = await axios.get(YOUTUBE_VIDEOS_URL, {
+          params: {
+            key: this.getCurrentApiKey(),
+            id: chunk.join(','),
+            part: 'snippet,contentDetails',
+          },
+        });
+        for (const item of response.data.items ?? []) {
+          details.push({
+            videoId: item.id as string,
+            title: (item.snippet?.title as string) ?? '',
+            channelTitle: (item.snippet?.channelTitle as string) ?? '',
+            thumbnailUrl:
+              item.snippet?.thumbnails?.high?.url ||
+              item.snippet?.thumbnails?.medium?.url ||
+              item.snippet?.thumbnails?.default?.url || '',
+            durationSeconds: this.parseDuration(
+              (item.contentDetails?.duration as string) ?? 'PT0S',
+            ),
+            isMusic: item.snippet?.categoryId === '10',
+          });
+        }
+      }
+    } catch (error) {
+      this.logger.warn(`Video details failed: ${error?.message}`);
+    }
+    return details;
   }
 
   private parseDuration(iso8601: string): number {
