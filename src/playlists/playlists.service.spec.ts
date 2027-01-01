@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PlaylistsService } from './playlists.service';
 import { FirestoreService } from '../firestore/firestore.service';
+import { YouTubeService } from '../sync/youtube.service';
 import {
   createMockFirestore,
   makePlaylistDoc,
@@ -28,6 +29,10 @@ describe('PlaylistsService', () => {
       providers: [
         PlaylistsService,
         { provide: FirestoreService, useValue: mockFirestore },
+        {
+          provide: YouTubeService,
+          useValue: { getVideoDetails: jest.fn().mockResolvedValue([]) },
+        },
       ],
     }).compile();
 
