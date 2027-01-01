@@ -15,6 +15,7 @@ import { PlaylistsService } from './playlists.service';
 import { CreatePlaylistDto } from './dto/create-playlist.dto';
 import { AddSongDto } from './dto/add-song.dto';
 import { PlaylistResponseDto } from './dto/playlist-response.dto';
+import { SharedPlaylistResponseDto } from './dto/shared-playlist.dto';
 
 @UseGuards(FirebaseAuthGuard)
 @Controller('playlists')
@@ -35,6 +36,17 @@ export class PlaylistsController {
     @Request() req: AuthenticatedRequest,
   ): Promise<PlaylistResponseDto[]> {
     return this.playlistsService.findAllForUser(req.user.uid);
+  }
+
+  @Post(':id/share')
+  @HttpCode(200)
+  share(
+    @Param('id') id: string,
+    @Request() req: AuthenticatedRequest,
+  ): Promise<{ shareUrl: string }> {
+    return this.playlistsService
+      .getOrCreateShareToken(id, req.user.uid)
+      .then(token => ({ shareUrl: `musicapp://playlist/${token}` }));
   }
 
   @Get(':id')
