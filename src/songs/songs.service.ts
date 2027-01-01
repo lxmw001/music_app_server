@@ -153,6 +153,7 @@ interface SongDocument {
   artistName: string;
   originalName?: string;
   videoTitle?: string;
+  channelTitle?: string;
   releaseDate?: string;
   durationSeconds: number;
   coverImageUrl: string | null;
@@ -315,12 +316,14 @@ export class SongsService implements OnModuleInit {
         if (known) {
           const data = known as SongDocument & { id: string };
           // Some songs docs exist but haven't been enriched yet (empty
-          // title/artist) — fall back to the original YouTube video title.
+          // title/artist) — fall back to the original YouTube video title
+          // and, for the artist, to the YouTube channel name.
           const fallbackTitle = data.title || data.originalName || data.videoTitle || '';
+          const fallbackArtist = data.artistName || data.channelTitle || '';
           return {
             id: known.id,
-            title: fallbackTitle,
-            artistName: data.artistName || '',
+            title: this.decodeHtmlEntities(fallbackTitle),
+            artistName: this.decodeHtmlEntities(fallbackArtist),
             originalName: data.originalName || data.videoTitle || fallbackTitle,
             duration: data.durationSeconds,
             thumbnailUrl: data.coverImageUrl,
@@ -337,8 +340,8 @@ export class SongsService implements OnModuleInit {
         // in a music playlist view.
         if (!detail.isMusic) return null;
         return {
-          title: detail.title,
-          artistName: detail.channelTitle,
+          title: this.decodeHtmlEntities(detail.title),
+          artistName: this.decodeHtmlEntities(detail.channelTitle),
           originalName: detail.title,
           duration: detail.durationSeconds,
           thumbnailUrl: detail.thumbnailUrl,
@@ -425,6 +428,19 @@ export class SongsService implements OnModuleInit {
       chunks.push(array.slice(i, i + size));
     }
     return chunks;
+  }
+
+  /** Decode HTML entities that YouTube API returns in titles/channels (e.g. &#39;). */
+  private decodeHtmlEntities(text: string): string {
+    if (!text || !text.includes('&')) return text;
+    return text
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#0?39;/g, "'")
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&nbsp;/g, ' ');
   }
 
   async findAlternative(songId: string): Promise<SearchSongDto> {
@@ -870,8 +886,8 @@ Input: ${JSON.stringify(unknownForGemini.map(r => ({ videoId: r.videoId, title: 
       artists: classifiedArtists,
       playlists: playlistResults.map((p, i) => ({
         playlistId: p.playlistId,
-        title: p.title,
-        channelTitle: p.channelTitle,
+        title: this.decodeHtmlEntities(p.title),
+        channelTitle: this.decodeHtmlEntities(p.channelTitle),
         thumbnailUrl: p.thumbnailUrl || '',
         rank: i + 1,
       })),
